@@ -302,12 +302,22 @@
                                 <Border Style="{StaticResource CardBorder}" Padding="14,12">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel>
+                                        <Border Width="140" Height="78" CornerRadius="6" ClipToBounds="True"
+                                                Background="#252B37" Margin="0,0,14,0">
+                                            <Grid>
+                                                <TextBlock Text="{Binding Initial}" FontSize="30" FontWeight="Bold"
+                                                           Foreground="#8D96A8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                <Image Source="{Binding Cover}" Stretch="UniformToFill"
+                                                       SnapsToDevicePixels="True" CacheMode="BitmapCache"/>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                 <Border Style="{StaticResource Pill}" Margin="10,0,0,0">
                                                     <TextBlock Text="{Binding VersionText}" FontSize="10" Foreground="{StaticResource Accent}"/>
                                                 </Border>
@@ -315,10 +325,10 @@
                                                     <TextBlock Text="{Binding StatsText}" FontSize="10" Foreground="{StaticResource Muted}"/>
                                                 </Border>
                                             </StackPanel>
-                                            <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,5,0,0" MaxHeight="34"/>
+                                            <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,5,0,0" MaxHeight="34" TextTrimming="CharacterEllipsis"/>
                                             <TextBlock Text="{Binding AuthorText}" Foreground="#5F6878" FontSize="10" Margin="0,4,0,0"/>
                                         </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                                             <Button Content="Установить" Style="{StaticResource AccentButton}" Click="InstallCatalogMod_Click" Tag="{Binding}"/>
                                         </StackPanel>
                                     </Grid>

@@ -102,7 +102,7 @@ After remove, in profile: False
 
 - окно `DummyWar Content Manager` создаётся, процесс отвечает;
 - вкладки Library/Builds/Catalog/Settings находятся;
-- каталог показывает **64 из 64** (кэш) и список модов;
+- каталог показывает **64 из 64** (кэш), список модов и обложки (WebP), они кэшируются в `%LOCALAPPDATA%\DummyWarContentManager\cache\covers`;
 - сборки и библиотека читаются.
 
 ## Миграционный анализ 0.0.5 → 0.0.6
@@ -124,7 +124,7 @@ After remove, in profile: False
 ## Артефакты
 
 - `dist\DummyWarContentManager\DummyWarContentManager.exe`
-- `dist\DummyWarContentManager-1.2.0.zip`
+- `dist\DummyWarContentManager-1.3.0.zip`
 - `dist\SHA256SUMS.txt`
 
 SHA-256 ZIP: см. `dist\SHA256SUMS.txt` (файл обновляется при каждой перепаковке).

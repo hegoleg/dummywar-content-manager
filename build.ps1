@@ -67,7 +67,7 @@ Copy-Item (Join-Path $root "LICENSE") $publish -Force -ErrorAction SilentlyConti
 Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") $publish -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "TEST_REPORT.md") $publish -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "MIGRATION_REPORT.md") $publish -Force -ErrorAction SilentlyContinue
-"Version: 1.2.0" | Set-Content (Join-Path $publish "version.txt") -Encoding UTF8
+"Version: 1.3.0" | Set-Content (Join-Path $publish "version.txt") -Encoding UTF8
 
 Write-Host ""
 Write-Host "Done: $publish"

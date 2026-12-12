@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using DWCM.Core;
 using Microsoft.Win32;
 
@@ -774,6 +775,7 @@ public partial class MainWindow : Window
             var items = _s.Catalog.LoadCache();
             if (items.Count > 0) _allCatalog = items.Select(i => new CatalogRow { Item = i }).ToList();
             ApplyCatalogFilter();
+            _ = LoadCatalogCoversAsync();
         }
         catch (Exception ex) { Log.Warn("catalog cache: " + ex.Message); }
     }
@@ -811,6 +813,65 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { ShowError(ex); }
         finally { SetBusy(false, ""); }
+    }
+
+    private async Task LoadCatalogCoversAsync()
+    {
+        var rows = _allCatalog.Where(r => !string.IsNullOrWhiteSpace(r.Item.CoverId) && r.Cover == null).ToList();
+        if (rows.Count == 0) return;
+        var cacheDir = Path.Combine(_s.Paths.CacheDir, "covers");
+        try { Directory.CreateDirectory(cacheDir); } catch { return; }
+        using var gate = new SemaphoreSlim(4);
+        var jobs = rows.Select(async row =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                var coverId = row.Item.CoverId;
+                var cache = Path.Combine(cacheDir, ModStore.SafeName(coverId) + ".img");
+                byte[]? bytes = null;
+                if (File.Exists(cache))
+                {
+                    try { bytes = await File.ReadAllBytesAsync(cache); } catch { }
+                }
+                if (bytes == null || bytes.Length == 0)
+                {
+                    bytes = await _s.Catalog.FetchCoverAsync(coverId);
+                    if (bytes != null && bytes.Length > 0)
+                    {
+                        try { await File.WriteAllBytesAsync(cache, bytes); } catch { }
+                    }
+                }
+                if (bytes == null || bytes.Length == 0) return;
+                var image = DecodeCover(bytes);
+                if (image == null) return;
+                _ = Dispatcher.BeginInvoke(new Action(() => row.Cover = image));
+            }
+            catch { }
+            finally { gate.Release(); }
+        });
+        await Task.WhenAll(jobs);
+    }
+
+    private static ImageSource? DecodeCover(byte[] bytes)
+    {
+        try
+        {
+            using var ms = new MemoryStream(bytes);
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.DecodePixelWidth = 320;
+            bmp.StreamSource = ms;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async void InstallCatalogMod_Click(object sender, RoutedEventArgs e)

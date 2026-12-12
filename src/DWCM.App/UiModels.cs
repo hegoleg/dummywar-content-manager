@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Windows.Media;
 using DWCM.Core;
 
 namespace DWCM.App;
@@ -55,8 +56,10 @@ public sealed class ToggleRow : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-public sealed class CatalogRow
+public sealed class CatalogRow : INotifyPropertyChanged
 {
+    private ImageSource? _cover;
+
     public required CatalogItem Item { get; init; }
     public string Title => Item.Title;
     public string Summary => Item.Summary;
@@ -65,4 +68,18 @@ public sealed class CatalogRow
     public string AuthorText => (Item.Author.Length == 0 ? "" : "Автор: " + Item.Author) +
                                 (Item.Verified ? "  ✓ проверен" : "") +
                                 (Item.External ? "  ↗ внешний" : "");
+    public string Initial => string.IsNullOrWhiteSpace(Title) ? "?" : Title[..1].ToUpperInvariant();
+
+    public ImageSource? Cover
+    {
+        get => _cover;
+        set
+        {
+            if (ReferenceEquals(_cover, value)) return;
+            _cover = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Cover)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }

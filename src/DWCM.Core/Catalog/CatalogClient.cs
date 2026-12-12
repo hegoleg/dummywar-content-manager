@@ -134,6 +134,28 @@ public sealed class CatalogClient
         return ParseDetails(json).Item;
     }
 
+    /// <summary>Cover/avatar image bytes from the public community media endpoint.</summary>
+    public async Task<byte[]?> FetchCoverAsync(string coverId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(coverId)) return null;
+        try
+        {
+            var url = "https://www.dummywar.dev/community-media/" + Uri.EscapeDataString(coverId);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            request.Headers.TryAddWithoutValidation("Accept", "image/webp,image/png,image/jpeg,image/*");
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            if (response.Content.Headers.ContentLength is > 20 * 1024 * 1024) return null;
+            return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task<string> DownloadAsync(string id, string destZip,
         IProgress<(long done, long total)>? progress = null, CancellationToken ct = default)
     {

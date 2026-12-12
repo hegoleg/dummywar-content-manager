@@ -1,4 +1,4 @@
-# DummyWar Content Manager 1.2.0
+# DummyWar Content Manager 1.3.0
 
 Релиз с анализатором миграции 0.0.5 → 0.0.6, исправлениями интерфейса и авто-запуском онлайн-сборки 0.0.5.
 
@@ -10,7 +10,7 @@
 - профили 0.0.6 в родном формате игры;
 - изолированные сборки 0.0.5 — базовая игра не изменяется;
 - **DWMP Steam Mod** создаётся сразу при наличии `DummyWar.Multiplayer.dll` в папке 0.0.5 и назначается сборкой по умолчанию; кнопка «ЗАПУСТИТЬ 0.0.5» запускает её;
-- каталог dummywar.dev;
+- каталог dummywar.dev с обложками модов;
 - тёмный русский интерфейс, переключатель 0.0.6 / 0.0.5;
 - вкладка **«Миграция 0.0.5 → 0.0.6»**: анализ DLL, Harmony-целей и Assembly-CSharp, извлечение ассетов/конфигов, отчёт и заготовка DWSDK;
 - отчёты по пяти модам (RealTrauma, AI Overhaul, BodyCam, ImmersiveDeath, RCOS): все требуют ручного порта, автоконверта кода нет.
@@ -24,6 +24,7 @@
 - запуск DWMP: `Manager created`, Steam lobby polling;
 - каталог: 63 мода, скачивание;
 - self-test: **ALL TESTS PASSED**;
+- каталог: обложки загружаются с `dummywar.dev/community-media` и кэшируются;
 - миграционный анализ пяти ZIP: 5/5 — «Ручной порт: C#/Harmony», автоматический `.dwm` не создаётся.
 
 ## Почему это не полный конвертер
@@ -33,8 +34,8 @@
 ## Установка
 
 1. Скачайте один из архивов:
-   - `DummyWarContentManager-1.2.0.zip` — нужен .NET 8 Desktop Runtime;
-   - `DummyWarContentManager-1.2.0-selfcontained.zip` — ничего дополнительно не нужно.
+   - `DummyWarContentManager-1.3.0.zip` — нужен .NET 8 Desktop Runtime;
+   - `DummyWarContentManager-1.3.0-selfcontained.zip` — ничего дополнительно не нужно.
 2. Распакуйте **целиком**: рядом с exe должна остаться папка `assets` (Mono BCL + DWMP shim).
 3. Запустите `DummyWarContentManager.exe`.
 
