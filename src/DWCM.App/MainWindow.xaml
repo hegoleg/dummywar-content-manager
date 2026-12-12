@@ -36,6 +36,7 @@
                     <RadioButton x:Name="NavLibrary" Style="{StaticResource NavButton}" Content="Библиотека" IsChecked="True" Checked="Nav_Checked"/>
                     <RadioButton x:Name="NavBuilds" Style="{StaticResource NavButton}" Content="Сборки" Checked="Nav_Checked"/>
                     <RadioButton x:Name="NavCatalog" Style="{StaticResource NavButton}" Content="Каталог модов" Checked="Nav_Checked"/>
+                    <RadioButton x:Name="NavMigration" Style="{StaticResource NavButton}" Content="Миграция 0.0.5 → 0.0.6" Checked="Nav_Checked"/>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}" Content="Настройки" Checked="Nav_Checked"/>
                     <Separator Margin="18,14"/>
                     <TextBlock Text="БЫСТРЫЕ ДЕЙСТВИЯ" Foreground="{StaticResource Muted}" FontSize="10" FontWeight="SemiBold" Margin="22,4,10,6"/>
@@ -325,6 +326,61 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                </Grid>
+
+                <!-- Migration 0.0.5 -> 0.0.6 -->
+                <Grid x:Name="PageMigration" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="Анализировать ZIP / DLL" Style="{StaticResource AccentButton}" Click="AnalyzeMigration_Click" Margin="0,0,8,0"/>
+                            <Button Content="Открыть папку отчётов" Click="OpenMigrationRoot_Click"/>
+                        </StackPanel>
+                        <TextBlock Text="Анализ модов 0.0.5 без попытки загрузить DLL в 0.0.6" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="12" Margin="0,0,0,10" Background="#151922">
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="11"
+                                   Text="Анализатор извлечёт ассеты, конфиги и контракты DLL, покажет Harmony-цели и зависимости от Assembly-CSharp, создаст отчёт и заготовку DWSDK. Полностью автоматический перенос C#/Harmony в .dwm невозможен: 0.0.6 не загружает DLL."/>
+                    </Border>
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="330"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <ListBox x:Name="MigrationList" SelectionChanged="MigrationList_SelectionChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource CardBorder}" Padding="12,10">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Verdict}" Foreground="{StaticResource Accent}" FontSize="10" Margin="0,4,0,0"/>
+                                            <TextBlock Text="{Binding Counts}" Foreground="{StaticResource Muted}" FontSize="10" Margin="0,3,0,0"/>
+                                            <TextBlock Text="{Binding Created}" Foreground="#5F6878" FontSize="9" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <Grid Grid.Column="1" Margin="16,0,0,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBox x:Name="MigrationReportText" IsReadOnly="True" AcceptsReturn="True" AcceptsTab="True"
+                                     FontFamily="Consolas" FontSize="11" Background="#101318" Foreground="#D8DEEA"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     TextWrapping="NoWrap" Padding="12"/>
+                            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button Content="Открыть отчёт" Click="OpenMigrationReport_Click"/>
+                                <Button Content="Открыть папку" Click="OpenMigrationReportFolder_Click" Margin="8,0,0,0"/>
+                                <Button Content="Открыть скелет DWSDK" Click="OpenMigrationSkeleton_Click" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
                 </Grid>
 
                 <!-- Settings -->

@@ -105,10 +105,26 @@ After remove, in profile: False
 - каталог показывает **64 из 64** (кэш) и список модов;
 - сборки и библиотека читаются.
 
+## Миграционный анализ 0.0.5 → 0.0.6
+
+Команда `--migrate` проанализировала пять ZIP-модов из `Mods\Packages`:
+
+| Мод | Вердикт | Harmony | Типов игры |
+|---|---|---:|---:|
+| DummyWar Global AI Overhaul | Ручной порт: C#/Harmony | 4 | 14 |
+| Body and Action Camera | Ручной порт: C#/Harmony | 2 | 6 |
+| Immersive Death | Ручной порт: C#/Harmony | 4 | 2 |
+| Smart Combat (RCOS) | Ручной порт: C#/Harmony | 2 | 27 |
+| Real Trauma | Ручной порт: C#/Harmony | 2 | 17 |
+
+Для каждого создан `report.md`, `report.json` и заготовка DWSDK (`skeleton/`). Автоматический `.dwm` не создаётся: все пять — BepInEx DLL-плагины с Harmony/Assembly-CSharp, а 0.0.6 не загружает DLL.
+
+Вкладка **«Миграция 0.0.5 → 0.0.6»** в приложении показывает эти отчёты и умеет анализировать новые ZIP/DLL.
+
 ## Артефакты
 
 - `dist\DummyWarContentManager\DummyWarContentManager.exe`
-- `dist\DummyWarContentManager-1.0.zip`
+- `dist\DummyWarContentManager-1.1.0.zip`
 - `dist\SHA256SUMS.txt`
 
 SHA-256 ZIP: см. `dist\SHA256SUMS.txt` (файл обновляется при каждой перепаковке).

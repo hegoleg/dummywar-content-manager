@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private readonly AppServices _s;
     private List<ModRow> _allMods = new();
     private List<CatalogRow> _allCatalog = new();
+    private List<MigrationRow> _migrationRows = new();
+    private MigrationRow? _currentMigration;
     private BuildRow? _currentBuild;
     private bool _loadingBuilds;
     private bool _loadingProfiles;
@@ -74,6 +76,7 @@ public partial class MainWindow : Window
         LoadBuilds();
         UpdateSettingsUi();
         LoadCatalogCache();
+        LoadMigrationReports();
     }
 
     private void RefreshGamesUi()
@@ -227,6 +230,7 @@ public partial class MainWindow : Window
         PageLibrary.Visibility = Visibility.Collapsed;
         PageBuilds.Visibility = Visibility.Collapsed;
         PageCatalog.Visibility = Visibility.Collapsed;
+        PageMigration.Visibility = Visibility.Collapsed;
         PageSettings.Visibility = Visibility.Collapsed;
         if (rb == NavLibrary)
         {
@@ -249,6 +253,13 @@ public partial class MainWindow : Window
             PageSubtitle.Text = "dummywar.dev · локальные ZIP тоже поддерживаются";
             if (_allCatalog.Count == 0) LoadCatalogCache();
             if (_allCatalog.Count == 0 && _loaded) _ = RefreshCatalogAsync();
+        }
+        else if (rb == NavMigration)
+        {
+            PageMigration.Visibility = Visibility.Visible;
+            PageTitle.Text = "Миграция 0.0.5 → 0.0.6";
+            PageSubtitle.Text = "Анализ DLL/ассетов и заготовка DWSDK · автоматический перенос кода невозможен";
+            LoadMigrationReports();
         }
         else
         {
@@ -747,7 +758,10 @@ public partial class MainWindow : Window
     private async void Window_Drop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        if (PageMigration.Visibility == Visibility.Visible)
+            await AnalyzeMigrationFilesAsync(paths);
+        else
             await InstallFilesAsync(paths);
     }
 
@@ -826,6 +840,127 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { ShowError(ex); }
         finally { SetBusy(false, ""); LoadLibrary(); LoadBuilds(); ReloadProfileCombo(); ReloadLegacyBuildCombo(); }
+    }
+
+    // ------------------------------------------------------------------ migration
+
+    private void LoadMigrationReports()
+    {
+        if (!_loaded) return;
+        try
+        {
+            var dir = Path.Combine(_s.Paths.BaseDir, "migration");
+            var previous = _currentMigration?.Report.OutputDir;
+            var rows = new List<MigrationRow>();
+            if (Directory.Exists(dir))
+            {
+                foreach (var file in Directory.GetFiles(dir, "report.json", SearchOption.AllDirectories))
+                {
+                    var report = Json.Read<MigrationReport>(file);
+                    if (report != null) rows.Add(new MigrationRow { Report = report });
+                }
+            }
+            _migrationRows = rows.OrderByDescending(r => r.Report.CreatedAt).ToList();
+            MigrationList.ItemsSource = _migrationRows;
+            var selected = _migrationRows.FirstOrDefault(r => r.Report.OutputDir == previous) ??
+                           _migrationRows.FirstOrDefault();
+            MigrationList.SelectedItem = selected;
+            ShowMigration(selected);
+            if (_migrationRows.Count == 0)
+                MigrationReportText.Text = "Отчётов пока нет.\n\nНажмите «Анализировать ZIP / DLL» или перетащите архив 0.0.5 в это окно.\n\nАнализатор покажет, что можно извлечь (ассеты, конфиги, миссии) и что требует ручного переноса в DWSDK/Lua.";
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("migration reports: " + ex.Message);
+            MigrationReportText.Text = "Не удалось прочитать отчёты: " + ex.Message;
+        }
+    }
+
+    private void ShowMigration(MigrationRow? row)
+    {
+        _currentMigration = row;
+        if (row == null)
+        {
+            if (_migrationRows.Count == 0)
+                MigrationReportText.Text = "Отчётов пока нет. Нажмите «Анализировать ZIP / DLL» или перетащите архив 0.0.5.";
+            return;
+        }
+        try
+        {
+            MigrationReportText.Text = File.Exists(row.Report.MarkdownPath)
+                ? File.ReadAllText(row.Report.MarkdownPath)
+                : row.Report.Summary;
+            MigrationReportText.ScrollToHome();
+        }
+        catch (Exception ex) { MigrationReportText.Text = "Ошибка чтения отчёта: " + ex.Message; }
+    }
+
+    private void MigrationList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loaded) return;
+        ShowMigration(MigrationList.SelectedItem as MigrationRow);
+    }
+
+    private async void AnalyzeMigration_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Выберите мод 0.0.5 для анализа",
+            Filter = "Моды 0.0.5 (*.zip;*.dll)|*.zip;*.dll|ZIP (*.zip)|*.zip|DLL (*.dll)|*.dll|Все файлы (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog() == true) await AnalyzeMigrationFilesAsync(dlg.FileNames);
+    }
+
+    private async Task AnalyzeMigrationFilesAsync(string[] paths)
+    {
+        var inputs = paths.Where(p => File.Exists(p) || Directory.Exists(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var input in inputs)
+        {
+            try
+            {
+                SetBusy(true, "Миграционный анализ: " + Path.GetFileName(input) + "…");
+                var report = await Task.Run(() => _s.Migration.Analyze(input, null,
+                    new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s))))));
+                var row = new MigrationRow { Report = report };
+                _migrationRows.Insert(0, row);
+                MigrationList.ItemsSource = null;
+                MigrationList.ItemsSource = _migrationRows;
+                MigrationList.SelectedItem = row;
+                ShowMigration(row);
+                SetStatus($"Анализ готов: {report.Title} — {report.Verdict}. Отчёт: {report.MarkdownPath}");
+            }
+            catch (Exception ex) { ShowError(ex); }
+            finally { SetBusy(false, null); }
+        }
+    }
+
+    private void OpenMigrationRoot_Click(object sender, RoutedEventArgs e) =>
+        ProcessUtil.OpenFolder(Path.Combine(_s.Paths.BaseDir, "migration"));
+
+    private void OpenMigrationReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentMigration == null) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = _currentMigration.Report.MarkdownPath,
+                UseShellExecute = true
+            });
+        }
+        catch { ProcessUtil.OpenFolder(_currentMigration.Report.OutputDir); }
+    }
+
+    private void OpenMigrationReportFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentMigration != null) ProcessUtil.OpenFolder(_currentMigration.Report.OutputDir);
+    }
+
+    private void OpenMigrationSkeleton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentMigration != null) ProcessUtil.OpenFolder(_currentMigration.Report.SkeletonDir);
     }
 
     // ------------------------------------------------------------------ settings

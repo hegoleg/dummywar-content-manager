@@ -19,13 +19,14 @@
 - **Сборки 0.0.5**: изолированная папка на каждую сборку. Базовая игра не изменяется: `DummyWar_Data` и `MonoBleedingEdge` подключаются junction-ссылками, крупные файлы — hardlink.
 - **Загрузчики**: Vanilla, BepInEx, DWMP (Doorstop), BepInEx + DWMP (через шим `DWMP.BepInExShim.dll`).
 - **Каталог dummywar.dev**: список модов, фильтр 0.0.5/0.0.6, установка в один клик.
+- **Миграция 0.0.5 → 0.0.6**: анализатор DLL/ассетов, отчёт о Harmony-патчах и заготовка DWSDK. Это не автоконвертер кода: 0.0.6 не загружает DLL.
 - **BepInEx 5.4.23.6 x64**: скачивается с официального GitHub и проверяется по SHA-256.
 - **Безопасность**: защита от zip-slip, лимиты размера/сжатия, подтверждение установки бинарных модов, игра не запускается во время установки/удаления.
 - **Русский интерфейс**, тёмная тема.
 
 ## Где взять
 
-Готовая сборка находится в `dist\DummyWarContentManager\DummyWarContentManager.exe` (framework-dependent, нужен .NET 8 Desktop Runtime — он уже стоит на этой машине), а готовый архив — `dist\DummyWarContentManager-1.0.zip`. **Папку `assets` рядом с exe нельзя удалять**: в ней лежит полная Mono BCL и шим DWMP. Для полностью автономной сборки:
+Готовая сборка находится в `dist\DummyWarContentManager\DummyWarContentManager.exe` (framework-dependent, нужен .NET 8 Desktop Runtime), а готовый архив — `dist\DummyWarContentManager-1.1.0.zip`. **Папку `assets` рядом с exe нельзя удалять**: в ней лежит полная Mono BCL и шим DWMP. Для полностью автономной сборки:
 
 ```powershell
 .\build.ps1 -SelfContained

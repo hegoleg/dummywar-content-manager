@@ -19,6 +19,32 @@ public static class Program
             if (!ok) failed++;
         }
 
+        if (args.Length >= 3 && args[0] == "--migrate")
+        {
+            try
+            {
+                var paths = new AppPaths();
+                var analyzer = new MigrationAnalyzer(paths);
+                var output = Path.GetFullPath(args[1]);
+                Directory.CreateDirectory(output);
+                var failures = 0;
+                foreach (var input in args.Skip(2))
+                {
+                    if (!File.Exists(input) && !Directory.Exists(input)) continue;
+                    Console.WriteLine("=== " + input);
+                    var report = analyzer.Analyze(input, Path.Combine(output, ModStore.Slug(Path.GetFileNameWithoutExtension(input))),
+                        new Progress<string>(Console.WriteLine));
+                    Console.WriteLine("Verdict: " + report.Verdict);
+                    Console.WriteLine("Summary: " + report.Summary);
+                    Console.WriteLine("Report: " + report.MarkdownPath);
+                    Console.WriteLine("Skeleton: " + report.SkeletonDir);
+                    if (report.Blockers > 0) failures++;
+                }
+                return failures == 0 ? 0 : 1;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); return 2; }
+        }
+
         if (args.Length >= 1 && args[0] == "--games")
         {
             var s = new AppServices();

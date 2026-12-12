@@ -31,7 +31,8 @@ https://github.com/mono/mono
 
 ## Other libraries
 
-- The application uses only the .NET 8 base class library and WPF.
+- `Mono.Cecil` 0.11.6 (MIT) — used by the migration analyzer to read metadata of DummyWar 0.0.5 assemblies. https://github.com/jbevain/cecil
+- The application uses the .NET 8 base class library and WPF.
 
 ## User content
 

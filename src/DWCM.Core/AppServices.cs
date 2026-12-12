@@ -19,6 +19,7 @@ public sealed class AppServices
     public LegacyBuildService Legacy { get; }
     public ModernProfileStore Profiles { get; }
     public CatalogClient Catalog { get; }
+    public MigrationAnalyzer Migration { get; }
 
     public List<GameInstallInfo> Games { get; private set; } = new();
     public GameInstallInfo? ModernGame => Games.FirstOrDefault(g => g.Kind == GameKind.Modern);
@@ -39,6 +40,7 @@ public sealed class AppServices
         Legacy = new LegacyBuildService(Paths, BepInEx);
         Profiles = new ModernProfileStore(Paths.ModernProfilesDir);
         Catalog = new CatalogClient(Paths);
+        Migration = new MigrationAnalyzer(Paths);
         RefreshGames();
         try { Profiles.EnsureDefaultAndActive(); } catch (Exception ex) { Log.Warn("profiles: " + ex.Message); }
     }

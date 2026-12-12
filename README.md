@@ -22,6 +22,7 @@ Supports both game branches:
 - **Loaders**: Vanilla, BepInEx, DWMP (Doorstop), BepInEx + DWMP (via `DWMP.BepInExShim.dll`).
 - **Online-mod default** — the selected 0.0.5 build is remembered and used by the “LAUNCH 0.0.5” button.
 - **dummywar.dev catalog** — search, filter 0.0.5/0.0.6, one-click install.
+- **0.0.5 → 0.0.6 migration analyzer** — extracts assets/configs/missions, reports Harmony patches and Assembly-CSharp dependencies, and generates a DWSDK skeleton. Not a code converter: 0.0.6 cannot load DLLs.
 - **BepInEx 5.4.23.6 x64** — downloaded from the official GitHub release and verified by SHA-256.
 - **Security** — zip-slip protection, size/ratio limits, confirmation before installing binary mods, game must be closed for install/remove.
 - **Russian UI**, dark theme.
@@ -30,8 +31,8 @@ Supports both game branches:
 
 See the latest **Releases** page.
 
-- `DummyWarContentManager-1.0.zip` — small build; requires **.NET 8 Desktop Runtime**.
-- `DummyWarContentManager-1.0-selfcontained.zip` — no .NET installation required.
+- `DummyWarContentManager-1.1.0.zip` — small build; requires **.NET 8 Desktop Runtime**.
+- `DummyWarContentManager-1.1.0-selfcontained.zip` — no .NET installation required.
 
 **Keep the `assets` folder next to the exe.** It contains the full Mono BCL needed by BepInEx on DummyWar 0.0.5 (the game ships a stripped `mscorlib`) and the DWMP shim.
 
