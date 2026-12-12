@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace DWCM.Core;
+
+public sealed class AppServices
+{
+    public AppPaths Paths { get; }
+    public SettingsStore Settings { get; }
+    public ModStore Mods { get; }
+    public BuildStore Builds { get; }
+    public ArchiveInspector Inspector { get; }
+    public ArchiveInstaller Installer { get; }
+    public BepInExInstaller BepInEx { get; }
+    public LegacyBuildService Legacy { get; }
+    public ModernProfileStore Profiles { get; }
+    public CatalogClient Catalog { get; }
+
+    public List<GameInstallInfo> Games { get; private set; } = new();
+    public GameInstallInfo? ModernGame => Games.FirstOrDefault(g => g.Kind == GameKind.Modern);
+    public GameInstallInfo? LegacyGame => Games.FirstOrDefault(g => g.Kind == GameKind.Legacy);
+
+    public event Action? Changed;
+
+    public AppServices(AppPaths? paths = null)
+    {
+        Paths = paths ?? new AppPaths();
+        Log.FilePath = Paths.LogFile;
+        Settings = new SettingsStore(Paths);
+        Mods = new ModStore(Paths);
+        Builds = new BuildStore(Paths);
+        Inspector = new ArchiveInspector(Paths);
+        Installer = new ArchiveInstaller(Paths, Mods);
+        BepInEx = new BepInExInstaller(Paths);
+        Legacy = new LegacyBuildService(Paths, BepInEx);
+        Profiles = new ModernProfileStore(Paths.ModernProfilesDir);
+        Catalog = new CatalogClient(Paths);
+        RefreshGames();
+        try { Profiles.EnsureDefaultAndActive(); } catch (Exception ex) { Log.Warn("profiles: " + ex.Message); }
+    }
+
+    public void RefreshGames()
+    {
+        Games = GameLocator.DetectAll(Settings.Current);
+        var legacy = Games.FirstOrDefault(g => g.Kind == GameKind.Legacy);
+        if (legacy != null) Settings.Current.LegacyGameRoot = legacy.Root;
+        var modern = Games.FirstOrDefault(g => g.Kind == GameKind.Modern);
+        if (modern != null) Settings.Current.ModernGameRoot = modern.Root;
+        Settings.Save();
+        Changed?.Invoke();
+    }
+
+    public void NotifyChanged() => Changed?.Invoke();
+
+    public void SetGamePath(GameKind kind, string root)
+    {
+        if (kind == GameKind.Modern) Settings.Current.ModernGameRoot = root;
+        else Settings.Current.LegacyGameRoot = root;
+        Settings.Save();
+        RefreshGames();
+        if (kind == GameKind.Modern && ModernGame == null)
+            throw new InvalidOperationException("В этой папке не найдена DummyWar 0.0.6 (DummyWar.exe + GameAssembly.dll).");
+        if (kind == GameKind.Legacy && LegacyGame == null)
+            throw new InvalidOperationException("В этой папке не найдена DummyWar 0.0.5 (DummyWar.exe + DummyWar_Data/Managed).");
+        NotifyChanged();
+    }
+
+    public InstalledMod InstallArchive(string archivePath, BuildDefinition? legacyBuild, string? modernProfile,
+        IProgress<string>? progress = null, string source = "local")
+    {
+        progress?.Report("Проверка архива…");
+        var inspection = Inspector.Inspect(archivePath);
+        Log.Info($"Архив {Path.GetFileName(archivePath)}: {inspection.KindText}. {inspection.Reason}");
+        try
+        {
+            if (inspection.Kind == ContentKind.ModernPackage)
+            {
+                if (ModernGame == null) throw new InvalidOperationException("Не найдена установленная DummyWar 0.0.6.");
+                if (ProcessUtil.IsGameRunning()) throw new InvalidOperationException("Закройте игру перед установкой мода.");
+                progress?.Report("Установка .dwm…");
+                var mod = Installer.InstallModern(inspection, Paths.ModernModsDir, source);
+                try
+                {
+                    Profiles.EnsureDefaultAndActive();
+                    Profiles.Unpin(mod.PackageId, mod.Version);
+                    var target = modernProfile;
+                    if (string.IsNullOrWhiteSpace(target)) target = Profiles.State().Active;
+                    if (target != "Vanilla") Profiles.SetMod(target, mod.PackageId, true, mod.Version);
+                }
+                catch (Exception ex) { Log.Warn("profile update: " + ex.Message); }
+                NotifyChanged();
+                return mod;
+            }
+
+            if (inspection.Kind is ContentKind.LegacyPlugin or ContentKind.Overlay or ContentKind.Mission)
+            {
+                if (LegacyGame == null) throw new InvalidOperationException("Не найдена установленная DummyWar 0.0.5.");
+                if (inspection.Kind == ContentKind.Mission)
+                {
+                    var dir = Paths.MissionsDir;
+                    Directory.CreateDirectory(dir);
+                    SafeZip.ExtractToDirectory(archivePath, dir, null, true, log: progress == null ? null : s => progress.Report(s));
+                    ArchiveInspector.Cleanup(inspection);
+                    Log.Info("Миссии установлены в " + dir);
+                    NotifyChanged();
+                    return new InstalledMod { Id = "missions", Title = "Миссии", Kind = ContentKind.Mission, StoragePath = dir };
+                }
+                progress?.Report("Распаковка мода…");
+                var mod = Installer.InstallLegacy(inspection, source);
+                var build = legacyBuild ?? Builds.All().FirstOrDefault(b => b.GameKind == GameKind.Legacy);
+                if (build == null)
+                {
+                    build = Builds.Create("Моды 0.0.5", GameKind.Legacy, LegacyGame.Root, LegacyLoader.BepInEx);
+                }
+                if (!build.ModIds.Contains(mod.Id)) build.ModIds.Add(mod.Id);
+                if (build.Loader == LegacyLoader.Vanilla) build.Loader = LegacyLoader.BepInEx;
+                Builds.Save(build);
+                NotifyChanged();
+                return mod;
+            }
+
+            throw new InvalidDataException(string.IsNullOrWhiteSpace(inspection.Reason)
+                ? "Не понял, что это за архив."
+                : inspection.Reason);
+        }
+        finally
+        {
+            ArchiveInspector.Cleanup(inspection);
+        }
+    }
+
+    public void RemoveMod(InstalledMod mod)
+    {
+        if (ProcessUtil.IsGameRunning()) throw new InvalidOperationException("Закройте игру перед удалением мода.");
+        Installer.Remove(mod, Paths.ModernModsDir);
+        foreach (var b in Builds.All())
+        {
+            if (b.ModIds.Remove(mod.Id)) Builds.Save(b);
+        }
+        if (mod.IsModern)
+        {
+            try { Profiles.Forget(mod.PackageId); } catch (Exception ex) { Log.Warn("profile forget: " + ex.Message); }
+        }
+        NotifyChanged();
+    }
+
+    public BuildDefinition CreateLegacyBuild(string name, LegacyLoader loader)
+    {
+        if (LegacyGame == null) throw new InvalidOperationException("Не найдена DummyWar 0.0.5.");
+        var build = Builds.Create(name, GameKind.Legacy, LegacyGame.Root, loader);
+        NotifyChanged();
+        return build;
+    }
+
+    public BuildResult PrepareLegacy(BuildDefinition build, IProgress<string>? progress = null)
+    {
+        if (LegacyGame == null) throw new InvalidOperationException("Не найдена DummyWar 0.0.5.");
+        var mods = Mods.All();
+        progress?.Report("Подготовка сборки…");
+        var shim = Path.Combine(AppContext.BaseDirectory, "assets", "DWMP.BepInExShim.dll");
+        var result = Legacy.Prepare(build, LegacyGame, mods.Where(m => build.ModIds.Contains(m.Id)).ToList(), shim);
+        foreach (var w in result.Warnings) Log.Warn(w);
+        progress?.Report("Сборка готова: " + result.Root);
+        NotifyChanged();
+        return result;
+    }
+
+    public void LaunchLegacy(BuildDefinition build)
+    {
+        if (ProcessUtil.IsGameRunning()) throw new InvalidOperationException("DummyWar уже запущена.");
+        PrepareLegacy(build);
+        Legacy.Launch(build);
+        Log.Info("Запуск сборки: " + build.Name);
+    }
+
+    public void LaunchLegacyWithoutPrepare(BuildDefinition build)
+    {
+        if (ProcessUtil.IsGameRunning()) throw new InvalidOperationException("DummyWar уже запущена.");
+        Legacy.Launch(build);
+    }
+
+    public void LaunchModern(string profile)
+    {
+        if (ModernGame == null) throw new InvalidOperationException("Не найдена DummyWar 0.0.6.");
+        if (ProcessUtil.IsGameRunning()) throw new InvalidOperationException("DummyWar уже запущена.");
+        Profiles.EnsureDefaultAndActive();
+        if (!Profiles.SetActive(profile))
+            throw new InvalidOperationException("Профиль не найден: " + profile);
+        if (Settings.Current.LaunchModernViaLauncher)
+        {
+            var launcher = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs", "dummywar-launcher", "DummyWar Launcher.exe");
+            if (File.Exists(launcher))
+            {
+                ProcessUtil.Launch(launcher, Path.GetDirectoryName(launcher)!);
+                Log.Info("Запущен официальный лаунчер (профиль " + profile + ")");
+                return;
+            }
+        }
+        ProcessUtil.Launch(ModernGame.ExePath, ModernGame.Root);
+        Log.Info("Запуск DummyWar 0.0.6, профиль: " + profile);
+    }
+
+    public ModernProfileState ModernState() => Profiles.State();
+
+    public List<InstalledMod> ModernMods() => Mods.All().Where(m => m.IsModern).ToList();
+    public List<InstalledMod> LegacyMods() => Mods.All().Where(m => m.IsLegacy).ToList();
+
+    public async Task EnsureBepInExAsync(IProgress<string>? progress = null)
+    {
+        await BepInEx.EnsureAsync(progress);
+        NotifyChanged();
+    }
+
+    public async Task<List<CatalogItem>> RefreshCatalogAsync(IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        var items = await Catalog.FetchAllAsync(progress, ct);
+        Settings.Current.CatalogUpdatedAt = DateTimeOffset.Now;
+        Settings.Save();
+        NotifyChanged();
+        return items;
+    }
+
+    public async Task<InstalledMod> InstallCatalogAsync(CatalogItem item, BuildDefinition? legacyBuild, string? modernProfile,
+        IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        if (item.External || string.IsNullOrEmpty(item.DownloadUrl))
+            throw new InvalidOperationException("Этот мод размещён автором на внешнем сайте: " + item.DownloadUrl);
+        var temp = Path.Combine(Paths.CacheDir, "downloads");
+        Directory.CreateDirectory(temp);
+        var file = Path.Combine(temp, item.Id + ".zip");
+        progress?.Report("Скачивание: " + item.Title);
+        await Catalog.DownloadAsync(item.Id, file, null, ct);
+        try
+        {
+            return InstallArchive(file, legacyBuild, modernProfile, progress == null ? null : new Progress<string>(s => progress.Report(s)), "catalog");
+        }
+        finally
+        {
+            try { File.Delete(file); } catch { }
+        }
+    }
+}

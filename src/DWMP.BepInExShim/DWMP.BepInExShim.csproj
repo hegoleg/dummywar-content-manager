@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>DWMP.BepInExShim</AssemblyName>
+    <RootNamespace>DWCM.DwmpShim</RootNamespace>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <DebugType>portable</DebugType>
+    <Optimize>true</Optimize>
+    <GameDir Condition="'$(GameDir)' == ''">C:\Games\DummyWar-005-Multiplayer</GameDir>
+    <BepInExCore Condition="'$(BepInExCore)' == ''">C:\Users\Egor\AppData\Local\DummyWarContentManager\tools\BepInEx_5.4.23.6_win_x64\BepInEx\core</BepInExCore>
+    <ManagedDir>$(GameDir)\DummyWar_Data\Managed</ManagedDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="mscorlib"><HintPath>$(ManagedDir)\mscorlib.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System"><HintPath>$(ManagedDir)\System.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System.Core"><HintPath>$(ManagedDir)\System.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(ManagedDir)\UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BepInEx"><HintPath>$(BepInExCore)\BepInEx.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExCore)\0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="CheckRefs" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(ManagedDir)\mscorlib.dll')" Text="GameDir not found: $(GameDir)" />
+    <Error Condition="!Exists('$(BepInExCore)\BepInEx.dll')" Text="BepInExCore not found: $(BepInExCore)" />
+  </Target>
+  <Target Name="UseUnityCorlib" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Remove="@(ReferencePath)" Condition="'%(ReferencePath.Filename)' == 'mscorlib'" />
+      <ReferencePath Include="$(ManagedDir)\mscorlib.dll" />
+    </ItemGroup>
+  </Target>
+</Project>

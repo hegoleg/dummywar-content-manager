@@ -1,0 +1,68 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using DWCM.Core;
+
+namespace DWCM.App;
+
+public sealed class ModRow
+{
+    public required InstalledMod Mod { get; init; }
+    public string Title => Mod.Title;
+    public string KindText => Mod.KindText;
+    public string VersionText => string.IsNullOrWhiteSpace(Mod.Version) ? "без версии" : "v" + Mod.Version;
+    public string DetailText =>
+        (string.IsNullOrWhiteSpace(Mod.Author) ? "" : Mod.Author + " · ") +
+        (Mod.IsModern ? "id: " + Mod.PackageId : "BepInEx/plugins") +
+        (string.IsNullOrWhiteSpace(Mod.Source) ? "" : " · " + Mod.Source);
+    public string PathText => Mod.StoragePath;
+}
+
+public sealed class BuildRow
+{
+    public BuildDefinition? Build { get; init; }
+    public bool IsModern { get; init; }
+    public string Name { get; set; } = "";
+    public string ProfileName { get; init; } = "";
+    public string KindText => IsModern ? "0.0.6" : "0.0.5";
+    public string DetailText => IsModern
+        ? "Профиль игры · " + Name
+        : Build == null ? "" : Build.LoaderText + " · " + Build.ModIds.Count + " мод(ов)";
+
+    public string Key => IsModern ? "modern:" + ProfileName : "legacy:" + (Build?.Id ?? "");
+}
+
+public sealed class ToggleRow : INotifyPropertyChanged
+{
+    private bool _enabled;
+    public string Id { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string SubText { get; init; } = "";
+    public string KindText { get; init; } = "";
+    public string Version { get; init; } = "";
+    public bool IsModern { get; init; }
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set { if (_enabled == value) return; _enabled = value; OnPropertyChanged(); }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed class CatalogRow
+{
+    public required CatalogItem Item { get; init; }
+    public string Title => Item.Title;
+    public string Summary => Item.Summary;
+    public string VersionText => string.IsNullOrWhiteSpace(Item.Version) ? "?" : Item.Version;
+    public string StatsText => "↓ " + Item.Downloads + "  ♥ " + Item.Likes;
+    public string AuthorText => (Item.Author.Length == 0 ? "" : "Автор: " + Item.Author) +
+                                (Item.Verified ? "  ✓ проверен" : "") +
+                                (Item.External ? "  ↗ внешний" : "");
+}

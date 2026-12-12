@@ -1,0 +1,985 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using DWCM.Core;
+using Microsoft.Win32;
+
+namespace DWCM.App;
+
+public partial class MainWindow : Window
+{
+    private readonly AppServices _s;
+    private List<ModRow> _allMods = new();
+    private List<CatalogRow> _allCatalog = new();
+    private BuildRow? _currentBuild;
+    private bool _loadingBuilds;
+    private bool _loadingProfiles;
+    private bool _loadingLegacyBuilds;
+    private bool _loadingVersion;
+    private bool _loaded;
+    private int _busy;
+    private GameKind _selectedKind = GameKind.Modern;
+
+    public MainWindow(AppServices services)
+    {
+        InitializeComponent();
+        _s = services;
+        VersionText.Text = "v1.0 · " + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
+        _s.Changed += OnServicesChanged;
+        Log.LineWritten += OnLogLine;
+        Loaded += (_, _) =>
+        {
+            _loaded = true;
+            RefreshAll();
+            SetStatus("Готово. Перетащите ZIP или .dwm в окно.");
+        };
+    }
+
+    private void OnServicesChanged()
+    {
+        // AppServices fires this from background threads during install/build.
+        // Marshal to the UI thread before touching any WPF property.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!IsLoaded) return;
+            RefreshGamesUi();
+            LoadLibrary();
+            LoadBuilds();
+            UpdateSettingsUi();
+        }));
+    }
+
+    private void OnLogLine(string line)
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_busy == 0) StatusText.Text = line;
+            StatusText.ToolTip = line;
+        }));
+    }
+
+    private void RefreshAll()
+    {
+        RefreshGamesUi();
+        LoadLibrary();
+        LoadBuilds();
+        UpdateSettingsUi();
+        LoadCatalogCache();
+    }
+
+    private void RefreshGamesUi()
+    {
+        var modern = _s.ModernGame;
+        var legacy = _s.LegacyGame;
+        if (_selectedKind == GameKind.Modern && modern == null) _selectedKind = GameKind.Legacy;
+        if (_selectedKind == GameKind.Legacy && legacy == null) _selectedKind = GameKind.Modern;
+
+        _loadingVersion = true;
+        try
+        {
+            Version006.IsEnabled = modern != null;
+            Version005.IsEnabled = legacy != null;
+            Version006.IsChecked = _selectedKind == GameKind.Modern;
+            Version005.IsChecked = _selectedKind == GameKind.Legacy;
+        }
+        finally { _loadingVersion = false; }
+
+        GameStatusText.ToolTip = string.Join("\n", _s.Games.Select(g => g.Display + "\n" + g.Root));
+        ModernPathBox.Text = modern?.Root ?? "";
+        LegacyPathBox.Text = legacy?.Root ?? "";
+        UpdateBepInExStatus();
+        UpdateModeUi();
+        ReloadProfileCombo();
+        ReloadLegacyBuildCombo();
+    }
+
+    private void UpdateModeUi()
+    {
+        var isModern = _selectedKind == GameKind.Modern;
+        var game = isModern ? _s.ModernGame : _s.LegacyGame;
+        GameStatusText.Text = game != null ? "DummyWar " + game.Version : "Игра не найдена";
+        GameStatusSub.Text = game?.Root ?? "Укажите путь в настройках";
+        ProfilePanel.Visibility = isModern && _s.ModernGame != null ? Visibility.Visible : Visibility.Collapsed;
+        LegacyBuildPanel.Visibility = !isModern && _s.LegacyGame != null ? Visibility.Visible : Visibility.Collapsed;
+        LaunchButton.Content = isModern ? "▶  ЗАПУСТИТЬ 0.0.6" : "▶  ЗАПУСТИТЬ 0.0.5";
+    }
+
+    private void GameVersion_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded || _loadingVersion) return;
+        var kind = sender == Version005 ? GameKind.Legacy : GameKind.Modern;
+        if (kind == GameKind.Modern && _s.ModernGame == null)
+        {
+            MessageBox.Show("DummyWar 0.0.6 не найдена. Укажите путь в настройках.", "Версия игры",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            _loadingVersion = true;
+            Version006.IsChecked = false;
+            Version005.IsChecked = true;
+            _loadingVersion = false;
+            return;
+        }
+        if (kind == GameKind.Legacy && _s.LegacyGame == null)
+        {
+            MessageBox.Show("DummyWar 0.0.5 не найдена. Укажите путь в настройках.", "Версия игры",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            _loadingVersion = true;
+            Version005.IsChecked = false;
+            Version006.IsChecked = true;
+            _loadingVersion = false;
+            return;
+        }
+        _selectedKind = kind;
+        UpdateModeUi();
+        LoadLibrary();
+        LoadBuilds();
+        ReloadLegacyBuildCombo();
+        if (_allCatalog.Count > 0)
+            CatalogFilter.SelectedIndex = kind == GameKind.Modern ? 2 : 1;
+        SetStatus(kind == GameKind.Modern ? "Режим 0.0.6 — профили .dwm" : "Режим 0.0.5 — BepInEx / DWMP сборки");
+    }
+
+    private void ReloadLegacyBuildCombo()
+    {
+        if (!_loaded) return;
+        _loadingLegacyBuilds = true;
+        try
+        {
+            var previous = (LegacyBuildCombo.SelectedItem as BuildDefinition)?.Id;
+            var preferred = _s.Settings.Current.DefaultLegacyBuildId;
+            var builds = _s.Builds.All().Where(b => b.GameKind == GameKind.Legacy).ToList();
+            LegacyBuildCombo.ItemsSource = builds;
+            var pick = builds.FirstOrDefault(b => b.Id == preferred) ??
+                       builds.FirstOrDefault(b => b.Id == previous) ??
+                       builds.FirstOrDefault();
+            LegacyBuildCombo.SelectedItem = pick;
+            if (pick != null && !string.Equals(_s.Settings.Current.DefaultLegacyBuildId, pick.Id, StringComparison.Ordinal))
+            {
+                _s.Settings.Current.DefaultLegacyBuildId = pick.Id;
+                _s.Settings.Save();
+            }
+        }
+        catch (Exception ex) { Log.Warn("legacy builds: " + ex.Message); }
+        finally { _loadingLegacyBuilds = false; }
+    }
+
+    private void LegacyBuildCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingLegacyBuilds || !_loaded) return;
+        if (LegacyBuildCombo.SelectedItem is not BuildDefinition build) return;
+        if (!string.Equals(_s.Settings.Current.DefaultLegacyBuildId, build.Id, StringComparison.Ordinal))
+        {
+            _s.Settings.Current.DefaultLegacyBuildId = build.Id;
+            _s.Settings.Save();
+        }
+        SetStatus("Сборка 0.0.5 по умолчанию: " + build.Name);
+        if (PageBuilds.Visibility == Visibility.Visible)
+        {
+            var row = (BuildsList.ItemsSource as IEnumerable<BuildRow>)?
+                .FirstOrDefault(r => !r.IsModern && r.Build?.Id == build.Id);
+            if (row != null) BuildsList.SelectedItem = row;
+        }
+    }
+
+    private void ReloadProfileCombo()
+    {
+        if (!_loaded) return;
+        _loadingProfiles = true;
+        try
+        {
+            var state = _s.ModernState();
+            ModernProfileCombo.ItemsSource = state.List.Select(p => p.Name).ToList();
+            ModernProfileCombo.SelectedItem = state.List.Any(p => p.Name == state.Active) ? state.Active : "Default";
+        }
+        catch (Exception ex) { Log.Warn("profiles: " + ex.Message); }
+        finally { _loadingProfiles = false; }
+    }
+
+    private void UpdateBepInExStatus()
+    {
+        BepInExStatusText.Text = _s.BepInEx.IsInstalled
+            ? "Установлен: " + _s.Paths.BepInExDir
+            : "Не установлен. Нужен для DLL-модов 0.0.5. Нажмите кнопку ниже — скачается официальный BepInEx 5.4.23.6 x64.";
+        BepInExStatusText.Foreground = _s.BepInEx.IsInstalled
+            ? (Brush)Application.Current.Resources["Good"] : (Brush)Application.Current.Resources["Muted"];
+    }
+
+    private void UpdateSettingsUi()
+    {
+        LaunchViaLauncherCheck.IsChecked = _s.Settings.Current.LaunchModernViaLauncher;
+        ModernPathBox.Text = _s.ModernGame?.Root ?? "";
+        LegacyPathBox.Text = _s.LegacyGame?.Root ?? "";
+    }
+
+    // ------------------------------------------------------------------ navigation
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded || sender is not RadioButton rb) return;
+        PageLibrary.Visibility = Visibility.Collapsed;
+        PageBuilds.Visibility = Visibility.Collapsed;
+        PageCatalog.Visibility = Visibility.Collapsed;
+        PageSettings.Visibility = Visibility.Collapsed;
+        if (rb == NavLibrary)
+        {
+            PageLibrary.Visibility = Visibility.Visible;
+            PageTitle.Text = "Библиотека";
+            PageSubtitle.Text = "Моды, установленные в менеджер";
+            LoadLibrary();
+        }
+        else if (rb == NavBuilds)
+        {
+            PageBuilds.Visibility = Visibility.Visible;
+            PageTitle.Text = "Сборки";
+            PageSubtitle.Text = "0.0.6 — профили игры · 0.0.5 — изолированные папки с загрузчиком";
+            LoadBuilds();
+        }
+        else if (rb == NavCatalog)
+        {
+            PageCatalog.Visibility = Visibility.Visible;
+            PageTitle.Text = "Каталог модов";
+            PageSubtitle.Text = "dummywar.dev · локальные ZIP тоже поддерживаются";
+            if (_allCatalog.Count == 0) LoadCatalogCache();
+            if (_allCatalog.Count == 0 && _loaded) _ = RefreshCatalogAsync();
+        }
+        else
+        {
+            PageSettings.Visibility = Visibility.Visible;
+            PageTitle.Text = "Настройки";
+            PageSubtitle.Text = "Пути к игре, загрузчик и поведение";
+            UpdateSettingsUi();
+        }
+    }
+
+    // ------------------------------------------------------------------ library
+
+    private void LoadLibrary()
+    {
+        try
+        {
+            _allMods = _s.Mods.All().Select(m => new ModRow { Mod = m }).ToList();
+            ApplyLibraryFilter();
+            LibrarySummary.Text = $"Всего: {_allMods.Count} · .dwm: {_allMods.Count(m => m.Mod.IsModern)} · 0.0.5: {_allMods.Count(m => m.Mod.IsLegacy)}";
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Ошибка чтения библиотеки: " + ex.Message);
+        }
+    }
+
+    private void ApplyLibraryFilter()
+    {
+        var q = (LibrarySearch.Text ?? "").Trim();
+        var rows = _allMods.Where(m =>
+            (_selectedKind == GameKind.Modern ? m.Mod.IsModern : m.Mod.IsLegacy) &&
+            (q.Length == 0 ||
+             m.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase) ||
+             m.Mod.Author.Contains(q, StringComparison.CurrentCultureIgnoreCase) ||
+             m.Mod.PackageId.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+             m.Mod.Id.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+        ModsList.ItemsSource = rows;
+        LibrarySummary.Text = $"????????: {rows.Count} ?? {_allMods.Count} ? .dwm: {_allMods.Count(m => m.Mod.IsModern)} ? 0.0.5: {_allMods.Count(m => m.Mod.IsLegacy)}";
+        LibraryEmpty.Text = _selectedKind == GameKind.Modern
+            ? "? ?????? 0.0.6 ???? ??? .dwm-?????. ?????????? ZIP ? .dwm ??? ???????? ???????."
+            : "? ?????? 0.0.5 ???? ??? ?????. ?????????? ZIP ? DLL/BepInEx ??? ???????? ???????.";
+        LibraryEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LibrarySearch_TextChanged(object sender, TextChangedEventArgs e) { if (!_loaded) return; ApplyLibraryFilter(); }
+    private void RefreshMods_Click(object sender, RoutedEventArgs e) => LoadLibrary();
+
+    private void OpenLibrary_Click(object sender, RoutedEventArgs e) => ProcessUtil.OpenFolder(_s.Paths.LibraryDir);
+
+    private void OpenModFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is ModRow row) ProcessUtil.OpenFolder(row.Mod.StoragePath);
+    }
+
+    private void RemoveMod_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ModRow row) return;
+        if (MessageBox.Show($"Удалить «{row.Title}»?\n\nБудет удалён файл мода и все упоминания в профилях.", "Удаление",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            _s.RemoveMod(row.Mod);
+            LoadLibrary();
+            LoadBuilds();
+            ReloadProfileCombo();
+            SetStatus("Удалено: " + row.Title);
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void AddModToBuild_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ModRow row) return;
+        try
+        {
+            if (row.Mod.IsModern)
+            {
+                var profile = ModernProfileCombo.SelectedItem as string;
+                if (profile == null) throw new InvalidOperationException("Нет профиля 0.0.6.");
+                _s.Profiles.SetMod(profile, row.Mod.PackageId, true, row.Mod.Version);
+                SetStatus($"«{row.Title}» включён в профиль {profile}");
+                ReloadProfileCombo();
+                LoadBuilds();
+            }
+            else
+            {
+                var build = _currentBuild?.Build ?? _s.Builds.All().FirstOrDefault(b => b.GameKind == GameKind.Legacy);
+                if (build == null) build = _s.CreateLegacyBuild("Моды 0.0.5", LegacyLoader.BepInEx);
+                if (!build.ModIds.Contains(row.Mod.Id)) build.ModIds.Add(row.Mod.Id);
+                if (build.Loader == LegacyLoader.Vanilla) build.Loader = LegacyLoader.BepInEx;
+                _s.Builds.Save(build);
+                SetStatus($"«{row.Title}» добавлен в сборку {build.Name}");
+                LoadBuilds();
+            }
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    // ------------------------------------------------------------------ builds
+
+    private void LoadBuilds()
+    {
+        if (!_loaded) return;
+        var previous = _currentBuild?.Key;
+        _loadingBuilds = true;
+        try
+        {
+            var rows = new List<BuildRow>();
+            if (_selectedKind == GameKind.Modern)
+            {
+                try
+                {
+                    foreach (var p in _s.ModernState().List)
+                        rows.Add(new BuildRow { IsModern = true, Name = p.Name, ProfileName = p.Name });
+                }
+                catch (Exception ex) { Log.Warn("modern profiles: " + ex.Message); }
+            }
+            else
+            {
+                foreach (var b in _s.Builds.All().Where(b => b.GameKind == GameKind.Legacy))
+                    rows.Add(new BuildRow { Build = b, IsModern = false, Name = b.Name });
+            }
+            BuildsList.ItemsSource = rows;
+            var selected = rows.FirstOrDefault(r => r.Key == previous) ?? rows.FirstOrDefault();
+            BuildsList.SelectedItem = selected;
+            ShowBuild(selected);
+        }
+        finally { _loadingBuilds = false; }
+    }
+
+    private void BuildsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingBuilds) return;
+        var row = BuildsList.SelectedItem as BuildRow;
+        ShowBuild(row);
+        if (row is { IsModern: false, Build: not null })
+        {
+            _loadingLegacyBuilds = true;
+            try
+            {
+                var build = (LegacyBuildCombo.ItemsSource as IEnumerable<BuildDefinition>)?
+                    .FirstOrDefault(b => b.Id == row.Build.Id);
+                if (build != null) LegacyBuildCombo.SelectedItem = build;
+            }
+            finally { _loadingLegacyBuilds = false; }
+        }
+    }
+
+    private void ShowBuild(BuildRow? row)
+    {
+        _currentBuild = row;
+        _loadingBuilds = true;
+        try
+        {
+            BuildModsList.ItemsSource = null;
+            if (row == null)
+            {
+                BuildDetailsTitle.Text = "Выберите сборку";
+                BuildDetailsSub.Text = "";
+                BuildNameBox.Text = "";
+                BuildModsHint.Text = "";
+                return;
+            }
+            BuildDetailsTitle.Text = row.Name;
+            BuildNameBox.Text = row.Name;
+            LoaderPanel.Visibility = row.IsModern ? Visibility.Collapsed : Visibility.Visible;
+            if (row.IsModern)
+            {
+                var state = _s.ModernState();
+                var profile = _s.Profiles.Read(row.ProfileName);
+                var enabled = profile.Mods.Where(m => m.Enabled).Select(m => m.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                BuildDetailsSub.Text = $"Профиль DummyWar 0.0.6 · включено {enabled.Count} мод(ов) · запуск: {state.Active}";
+                BuildModsHint.Text = "Галочки сразу записываются в профиль игры. «Ваниль» всегда пустая.";
+                var rows = _s.Mods.All().Where(m => m.IsModern).Select(m => new ToggleRow
+                {
+                    Id = m.PackageId, Title = m.Title, Version = m.Version,
+                    SubText = (string.IsNullOrWhiteSpace(m.Version) ? "без версии" : "v" + m.Version) + " · " + m.PackageId,
+                    KindText = "0.0.6", Enabled = enabled.Contains(m.PackageId), IsModern = true
+                }).ToList();
+                BuildModsList.ItemsSource = rows;
+                if (rows.Count == 0) BuildModsHint.Text = "В библиотеке нет .dwm-модов. Перетащите ZIP с .dwm.";
+            }
+            else if (row.Build != null)
+            {
+                var b = row.Build;
+                BuildDetailsSub.Text = $"DummyWar 0.0.5 · {b.LoaderText} · модов: {b.ModIds.Count}";
+                BuildModsHint.Text = b.Loader == LegacyLoader.Doorstop || b.Loader == LegacyLoader.BepInExDwmp
+                    ? "DWMP будет установлен из базовой папки 0.0.5. Для BepInEx + DWMP используется шим."
+                    : "Моды копируются в BepInEx/plugins изолированной папки сборки.";
+                LoaderCombo.SelectedIndex = (int)b.Loader;
+                var rows = _s.Mods.All().Where(m => m.IsLegacy).Select(m => new ToggleRow
+                {
+                    Id = m.Id, Title = m.Title, Version = m.Version,
+                    SubText = (string.IsNullOrWhiteSpace(m.Version) ? "без версии" : "v" + m.Version) + " · " + m.KindText,
+                    KindText = "0.0.5", Enabled = b.ModIds.Contains(m.Id), IsModern = false
+                }).ToList();
+                BuildModsList.ItemsSource = rows;
+                if (rows.Count == 0) BuildModsHint.Text = "В библиотеке нет модов 0.0.5. Перетащите ZIP с DLL.";
+            }
+        }
+        finally { _loadingBuilds = false; }
+    }
+
+    private void NewBuild_Click(object sender, RoutedEventArgs e)
+    {
+        var name = Prompt("Новая сборка", "Название сборки:", "Моя сборка");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        try
+        {
+            if (_selectedKind == GameKind.Modern)
+            {
+                if (_s.ModernGame == null) throw new InvalidOperationException("DummyWar 0.0.6 не найдена.");
+                var p = _s.Profiles.Create(name, "Default");
+                if (p == null) throw new InvalidOperationException("Не удалось создать профиль (имя занято?).");
+                _s.Profiles.SetActive(p.Name);
+                SetStatus("Создан профиль 0.0.6: " + p.Name);
+            }
+            else
+            {
+                if (_s.LegacyGame == null) throw new InvalidOperationException("DummyWar 0.0.5 не найдена.");
+                var created = _s.CreateLegacyBuild(name, LegacyLoader.BepInEx);
+                _s.Settings.Current.DefaultLegacyBuildId = created.Id;
+                _s.Settings.Save();
+                SetStatus("Создана сборка 0.0.5 по умолчанию: " + name);
+            }
+            LoadBuilds();
+            ReloadProfileCombo();
+            ReloadLegacyBuildCombo();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void DeleteBuild_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBuild == null) return;
+        var name = _currentBuild.Name;
+        if (MessageBox.Show($"Удалить сборку «{name}»?\n\nДля 0.0.5 удалится только папка сборки, моды останутся в библиотеке.",
+                "Удаление", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            if (_currentBuild.IsModern)
+            {
+                if (_currentBuild.ProfileName is "Vanilla" or "Default")
+                    throw new InvalidOperationException("Vanilla и Default удалять нельзя.");
+                _s.Profiles.Remove(_currentBuild.ProfileName);
+            }
+            else if (_currentBuild.Build != null)
+            {
+                _s.Builds.Delete(_currentBuild.Build.Id);
+            }
+            LoadBuilds();
+            ReloadProfileCombo();
+            ReloadLegacyBuildCombo();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void SaveBuild_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBuild == null) return;
+        try
+        {
+            var name = (BuildNameBox.Text ?? "").Trim();
+            if (name.Length == 0) throw new InvalidOperationException("Название не может быть пустым.");
+            if (_currentBuild.IsModern)
+            {
+                if (name != _currentBuild.ProfileName)
+                {
+                    if (!_s.Profiles.Rename(_currentBuild.ProfileName, name))
+                        throw new InvalidOperationException("Не удалось переименовать профиль (имя занято или Default/Vanilla).");
+                    _s.Profiles.SetActive(name);
+                }
+            }
+            else if (_currentBuild.Build != null)
+            {
+                _currentBuild.Build.Name = name;
+                _currentBuild.Build.Loader = (LegacyLoader)Math.Max(0, LoaderCombo.SelectedIndex);
+                _s.Builds.Save(_currentBuild.Build);
+            }
+            SetStatus("Сохранено.");
+            LoadBuilds();
+            ReloadProfileCombo();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void BuildModCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loadingBuilds || _currentBuild == null) return;
+        if ((sender as FrameworkElement)?.Tag is not ToggleRow row) return;
+        var on = (sender as CheckBox)?.IsChecked == true;
+        try
+        {
+            if (_currentBuild.IsModern)
+            {
+                _s.Profiles.SetMod(_currentBuild.ProfileName, row.Id, on, row.Version);
+                ShowBuild(_currentBuild);
+                ReloadProfileCombo();
+            }
+            else if (_currentBuild.Build != null)
+            {
+                var b = _currentBuild.Build;
+                if (on) { if (!b.ModIds.Contains(row.Id)) b.ModIds.Add(row.Id); }
+                else b.ModIds.Remove(row.Id);
+                if (b.Loader == LegacyLoader.Vanilla) b.Loader = LegacyLoader.BepInEx;
+                _s.Builds.Save(b);
+                BuildDetailsSub.Text = $"DummyWar 0.0.5 · {b.LoaderText} · модов: {b.ModIds.Count}";
+                BuildsList.Items.Refresh();
+            }
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void LoaderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingBuilds || _currentBuild == null || _currentBuild.IsModern) return;
+        if (_currentBuild.Build == null) return;
+        _currentBuild.Build.Loader = (LegacyLoader)Math.Max(0, LoaderCombo.SelectedIndex);
+        _s.Builds.Save(_currentBuild.Build);
+        BuildDetailsSub.Text = $"DummyWar 0.0.5 · {_currentBuild.Build.LoaderText} · модов: {_currentBuild.Build.ModIds.Count}";
+    }
+
+    private async void LaunchBuild_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBuild == null) { Launch_Click(sender, e); return; }
+        try
+        {
+            if (_currentBuild.IsModern)
+            {
+                _s.LaunchModern(_currentBuild.ProfileName);
+                SetStatus("Запуск 0.0.6, профиль " + _currentBuild.ProfileName);
+            }
+            else if (_currentBuild.Build != null)
+            {
+                await LaunchLegacyBuildAsync(_currentBuild.Build);
+            }
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async Task LaunchLegacyBuildAsync(BuildDefinition build)
+    {
+        await RunBusyAsync("Подготовка и запуск " + build.Name + "…", () =>
+        {
+            _s.PrepareLegacy(build);
+            _s.LaunchLegacyWithoutPrepare(build);
+        });
+        SetStatus("Запуск сборки: " + build.Name);
+    }
+
+    private async void PrepareBuild_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBuild?.Build == null || _currentBuild.IsModern) { SetStatus("Выберите сборку 0.0.5."); return; }
+        try
+        {
+            var build = _currentBuild.Build;
+            await RunBusyAsync("Подготовка " + build.Name + "…", () => _s.PrepareLegacy(build));
+            SetStatus("Сборка готова: " + build.BuildRoot);
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void OpenBuildFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentBuild == null) return;
+        if (_currentBuild.IsModern) ProcessUtil.OpenFolder(_s.Paths.ModernModsDir);
+        else if (_currentBuild.Build != null)
+            ProcessUtil.OpenFolder(_currentBuild.Build.BuildRoot);
+    }
+
+    private void BuildNameBox_TextChanged(object sender, TextChangedEventArgs e) { }
+
+    private async void Launch_Click(object sender, RoutedEventArgs e)
+    {
+        if (PageBuilds.Visibility == Visibility.Visible && _currentBuild != null)
+        {
+            LaunchBuild_Click(sender, e);
+            return;
+        }
+        try
+        {
+            if (_selectedKind == GameKind.Modern)
+            {
+                if (_s.ModernGame == null) throw new InvalidOperationException("DummyWar 0.0.6 не найдена.");
+                var profile = ModernProfileCombo.SelectedItem as string ?? "Default";
+                _s.LaunchModern(profile);
+                SetStatus("Запуск 0.0.6, профиль " + profile);
+            }
+            else
+            {
+                if (_s.LegacyGame == null) throw new InvalidOperationException("DummyWar 0.0.5 не найдена.");
+                var build = LegacyBuildCombo.SelectedItem as BuildDefinition ??
+                            _s.Builds.All().FirstOrDefault(b => b.GameKind == GameKind.Legacy);
+                if (build == null)
+                    throw new InvalidOperationException("Нет сборки 0.0.5. Создайте её на вкладке «Сборки».");
+                await LaunchLegacyBuildAsync(build);
+            }
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void ModernProfileCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingProfiles || !_loaded || _selectedKind != GameKind.Modern) return;
+        if (ModernProfileCombo.SelectedItem is not string name) return;
+        try
+        {
+            _s.Profiles.SetActive(name);
+            SetStatus("Активный профиль 0.0.6: " + name);
+            LoadBuilds();
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    // ------------------------------------------------------------------ install
+
+    private async void AddArchive_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Выберите мод",
+            Filter = "Моды DummyWar (*.zip;*.dwm)|*.zip;*.dwm|ZIP (*.zip)|*.zip|Пакет .dwm (*.dwm)|*.dwm|Все файлы (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog() == true) await InstallFilesAsync(dlg.FileNames);
+    }
+
+    private async Task InstallFilesAsync(string[] paths)
+    {
+        var files = paths.Where(p => File.Exists(p) || Directory.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (files.Count == 0) return;
+        foreach (var file in files)
+        {
+            var source = file;
+            string? tempZip = null;
+            try
+            {
+                if (Directory.Exists(source))
+                {
+                    tempZip = Path.Combine(_s.Paths.CacheDir, "drop-" + Guid.NewGuid().ToString("N") + ".zip");
+                    ZipFile.CreateFromDirectory(source, tempZip);
+                    source = tempZip;
+                }
+                SetBusy(true, "Проверка " + Path.GetFileName(source) + "…");
+                var inspection = _s.Inspector.Inspect(source);
+                if (inspection.Kind == ContentKind.Unknown)
+                    throw new InvalidDataException(inspection.Reason);
+                var target = inspection.Kind == ContentKind.ModernPackage ? "DummyWar 0.0.6 → Mods\\Packages" : "DummyWar 0.0.5 → библиотека / сборка";
+                var text = $"Найден: {inspection.KindText}\n{inspection.SuggestedTitle} {inspection.SuggestedVersion}\n\nКуда: {target}\n\n{inspection.Reason}\n\nУстановить?";
+                SetBusy(false, "");
+                if (MessageBox.Show(text, "Установка мода", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                {
+                    ArchiveInspector.Cleanup(inspection);
+                    continue;
+                }
+                // InstallArchive inspects the source again; do not keep the probe copy.
+                ArchiveInspector.Cleanup(inspection);
+                var build = _currentBuild?.Build;
+                var profile = ModernProfileCombo.SelectedItem as string;
+                SetBusy(true, "Установка " + inspection.SuggestedTitle + "…");
+                var mod = await Task.Run(() => _s.InstallArchive(source, build, profile,
+                    new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s))))));
+                SetStatus("Установлено: " + mod.Title + (string.IsNullOrWhiteSpace(mod.Version) ? "" : " " + mod.Version));
+                if (mod.IsLegacy && !_s.BepInEx.IsInstalled)
+                    SetStatus("Мод установлен. Для запуска 0.0.5 нужен BepInEx — установите его в настройках.");
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex);
+            }
+            finally
+            {
+                if (tempZip != null) try { File.Delete(tempZip); } catch { }
+                SetBusy(false, "");
+                LoadLibrary();
+                LoadBuilds();
+                ReloadProfileCombo();
+                ReloadLegacyBuildCombo();
+            }
+        }
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        e.Effects = DragDropEffects.Copy;
+        DropOverlay.Visibility = Visibility.Visible;
+        e.Handled = true;
+    }
+
+    private void Window_DragLeave(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        DropOverlay.Visibility = Visibility.Collapsed;
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+            await InstallFilesAsync(paths);
+    }
+
+    // ------------------------------------------------------------------ catalog
+
+    private void LoadCatalogCache()
+    {
+        try
+        {
+            var items = _s.Catalog.LoadCache();
+            if (items.Count > 0) _allCatalog = items.Select(i => new CatalogRow { Item = i }).ToList();
+            ApplyCatalogFilter();
+        }
+        catch (Exception ex) { Log.Warn("catalog cache: " + ex.Message); }
+    }
+
+    private void ApplyCatalogFilter()
+    {
+        var q = (CatalogSearch.Text ?? "").Trim();
+        var filter = Math.Max(0, CatalogFilter.SelectedIndex);
+        var rows = _allCatalog.Where(r =>
+            (q.Length == 0 || r.Title.Contains(q, StringComparison.CurrentCultureIgnoreCase) ||
+             r.Item.Author.Contains(q, StringComparison.CurrentCultureIgnoreCase) ||
+             r.Item.Summary.Contains(q, StringComparison.CurrentCultureIgnoreCase) ||
+             r.Item.Tags.Any(t => t.Contains(q, StringComparison.CurrentCultureIgnoreCase))) &&
+            (filter == 0 || (filter == 1 && r.Item.Category == "0.0.5") || (filter == 2 && r.Item.Category == "0.0.6")))
+            .ToList();
+        CatalogList.ItemsSource = rows;
+        CatalogSummary.Text = $"Каталог dummywar.dev · показано {rows.Count} из {_allCatalog.Count}";
+    }
+
+    private void CatalogSearch_TextChanged(object sender, TextChangedEventArgs e) { if (!_loaded) return; ApplyCatalogFilter(); }
+    private void CatalogFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_loaded) return; ApplyCatalogFilter(); }
+
+    private async void RefreshCatalog_Click(object sender, RoutedEventArgs e) => await RefreshCatalogAsync();
+
+    private async Task RefreshCatalogAsync()
+    {
+        try
+        {
+            SetBusy(true, "Загрузка каталога dummywar.dev…");
+            var items = await _s.RefreshCatalogAsync(new Progress<string>(s =>
+                Dispatcher.BeginInvoke(new Action(() => SetStatus(s)))));
+            _allCatalog = items.Select(i => new CatalogRow { Item = i }).ToList();
+            ApplyCatalogFilter();
+            SetStatus($"Каталог обновлён: {items.Count} модов.");
+        }
+        catch (Exception ex) { ShowError(ex); }
+        finally { SetBusy(false, ""); }
+    }
+
+    private async void InstallCatalogMod_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not CatalogRow row) return;
+        try
+        {
+            if (row.Item.External)
+            {
+                MessageBox.Show("Автор разместил мод на внешнем сайте:\n" + row.Item.DownloadUrl +
+                                "\n\nМенеджер не скачивает внешние файлы.", "Внешний мод",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (row.Item.Category == "0.0.5" && !_s.BepInEx.IsInstalled)
+            {
+                if (MessageBox.Show("Для DLL-модов 0.0.5 нужен BepInEx. Скачать официальный BepInEx 5.4.23.6 x64 сейчас?",
+                        "BepInEx", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                await _s.EnsureBepInExAsync(new Progress<string>(s => SetStatus(s)));
+                UpdateBepInExStatus();
+            }
+            SetBusy(true, "Установка " + row.Title + "…");
+            var mod = await _s.InstallCatalogAsync(row.Item, _currentBuild?.Build,
+                ModernProfileCombo.SelectedItem as string,
+                new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s)))));
+            SetStatus("Установлено из каталога: " + mod.Title);
+        }
+        catch (Exception ex) { ShowError(ex); }
+        finally { SetBusy(false, ""); LoadLibrary(); LoadBuilds(); ReloadProfileCombo(); ReloadLegacyBuildCombo(); }
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    private void BrowseModern_Click(object sender, RoutedEventArgs e) => BrowseGame(GameKind.Modern);
+    private void BrowseLegacy_Click(object sender, RoutedEventArgs e) => BrowseGame(GameKind.Legacy);
+
+    private void BrowseGame(GameKind kind)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Укажите DummyWar.exe",
+            Filter = "DummyWar.exe|DummyWar.exe|Исполняемые файлы (*.exe)|*.exe",
+            CheckFileExists = true
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            _s.SetGamePath(kind, Path.GetDirectoryName(dlg.FileName)!);
+            RefreshGamesUi();
+            SetStatus("Путь сохранён: " + Path.GetDirectoryName(dlg.FileName));
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void DetectGames_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _s.RefreshGames();
+            RefreshGamesUi();
+            SetStatus(_s.Games.Count == 0 ? "Игра не найдена. Укажите путь вручную." : "Найдено установок: " + _s.Games.Count);
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private async void InstallBepInEx_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            SetBusy(true, "Скачивание BepInEx 5.4.23.6 x64…");
+            await _s.EnsureBepInExAsync(new Progress<string>(s =>
+                Dispatcher.BeginInvoke(new Action(() => SetStatus(s)))));
+            UpdateBepInExStatus();
+            SetStatus("BepInEx установлен: " + _s.Paths.BepInExDir);
+        }
+        catch (Exception ex) { ShowError(ex); }
+        finally { SetBusy(false, ""); }
+    }
+
+    private void SettingChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_loaded) return;
+        _s.Settings.Current.LaunchModernViaLauncher = LaunchViaLauncherCheck.IsChecked == true;
+        _s.Settings.Save();
+    }
+
+    private void OpenModernFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_s.ModernGame != null) ProcessUtil.OpenFolder(_s.ModernGame.Root);
+        else ProcessUtil.OpenFolder(_s.Paths.ModernModsDir);
+    }
+
+    private void OpenLegacyFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_s.LegacyGame != null) ProcessUtil.OpenFolder(_s.LegacyGame.Root);
+        else SetStatus("DummyWar 0.0.5 не найдена.");
+    }
+
+    private void OpenBepInExFolder_Click(object sender, RoutedEventArgs e) => ProcessUtil.OpenFolder(_s.Paths.BepInExDir);
+    private void OpenGameMods_Click(object sender, RoutedEventArgs e) => ProcessUtil.OpenFolder(_s.Paths.ModernModsDir);
+    private void OpenLog_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo { FileName = "notepad.exe", Arguments = '"' + (_s.Paths.LogFile) + '"', UseShellExecute = true }); }
+        catch { ProcessUtil.OpenFolder(_s.Paths.LogsDir); }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void SetBusy(bool busy, string? status)
+    {
+        if (busy)
+        {
+            _busy++;
+            StatusProgress.Visibility = Visibility.Visible;
+            StatusProgress.IsIndeterminate = true;
+            if (status != null) StatusText.Text = status;
+        }
+        else
+        {
+            _busy = Math.Max(0, _busy - 1);
+            if (_busy == 0)
+            {
+                StatusProgress.Visibility = Visibility.Collapsed;
+                StatusProgress.IsIndeterminate = false;
+            }
+        }
+    }
+
+    private void SetStatus(string text)
+    {
+        StatusText.Text = text;
+        StatusText.ToolTip = text;
+    }
+
+    private async Task RunBusyAsync(string status, Action work)
+    {
+        try
+        {
+            SetBusy(true, status);
+            await Task.Run(work);
+        }
+        finally { SetBusy(false, null); }
+    }
+
+    private void ShowError(Exception ex)
+    {
+        try { Log.Error("UI action", ex); } catch { }
+        SetBusy(false, null);
+        MessageBox.Show(ex.Message, "DummyWar Content Manager", MessageBoxButton.OK, MessageBoxImage.Error);
+        SetStatus("Ошибка: " + ex.Message);
+    }
+
+    private static string? Prompt(string title, string label, string def)
+    {
+        var window = new Window
+        {
+            Title = title,
+            Width = 440,
+            Height = 190,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = Application.Current.MainWindow,
+            ResizeMode = ResizeMode.NoResize,
+            Background = (Brush)Application.Current.Resources["Bg"],
+            Foreground = (Brush)Application.Current.Resources["Text"]
+        };
+        var panel = new DockPanel { Margin = new Thickness(18) };
+        var labelBlock = new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(labelBlock, Dock.Top);
+        panel.Children.Add(labelBlock);
+        var input = new TextBox { Text = def, Margin = new Thickness(0, 0, 0, 12) };
+        DockPanel.SetDock(input, Dock.Top);
+        panel.Children.Add(input);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = "OK", Width = 84, IsDefault = true };
+        var cancel = new Button { Content = "Отмена", Width = 84, Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        panel.Children.Add(buttons);
+        window.Content = panel;
+        string? result = null;
+        ok.Click += (_, _) => { result = input.Text.Trim(); window.DialogResult = true; };
+        window.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
+        return window.ShowDialog() == true ? result : null;
+    }
+}
