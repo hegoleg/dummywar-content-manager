@@ -53,7 +53,50 @@ public sealed class AppServices
         var modern = Games.FirstOrDefault(g => g.Kind == GameKind.Modern);
         if (modern != null) Settings.Current.ModernGameRoot = modern.Root;
         Settings.Save();
+        EnsureDwmpBuild();
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Adds the user's DWMP installation as a ready 0.0.5 build (Doorstop) and
+    /// makes it the default for the "LAUNCH 0.0.5" button. No files are bundled:
+    /// DWMP is copied from the user's own 0.0.5 folder when a build is launched.
+    /// </summary>
+    public void EnsureDwmpBuild()
+    {
+        if (LegacyGame == null) return;
+        if (!File.Exists(Path.Combine(LegacyGame.Root, "DummyWar.Multiplayer.dll"))) return;
+
+        var names = new[] { "DWMP Steam Mod", "DWMP only", "DWMP" };
+        var builds = Builds.All();
+        var build = builds.FirstOrDefault(b => b.GameKind == GameKind.Legacy &&
+            names.Any(n => string.Equals(n, b.Name, StringComparison.OrdinalIgnoreCase)));
+        if (build == null)
+        {
+            build = Builds.Create("DWMP Steam Mod", GameKind.Legacy, LegacyGame.Root, LegacyLoader.Doorstop);
+        }
+        else
+        {
+            var changed = false;
+            if (!string.Equals(build.Name, "DWMP Steam Mod", StringComparison.Ordinal))
+            {
+                build.Name = "DWMP Steam Mod";
+                changed = true;
+            }
+            if (build.Loader != LegacyLoader.Doorstop)
+            {
+                build.Loader = LegacyLoader.Doorstop;
+                changed = true;
+            }
+            if (changed) Builds.Save(build);
+        }
+
+        if (string.IsNullOrWhiteSpace(Settings.Current.DefaultLegacyBuildId) ||
+            !builds.Any(b => string.Equals(b.Id, Settings.Current.DefaultLegacyBuildId, StringComparison.Ordinal)))
+        {
+            Settings.Current.DefaultLegacyBuildId = build.Id;
+            Settings.Save();
+        }
     }
 
     public void NotifyChanged() => Changed?.Invoke();

@@ -63,13 +63,13 @@ DummyWar Multiplayer 0.9.7 entrypoint (scene hook)
 
 ## Онлайн-мод по кнопке 0.0.5
 
-Сборка **«Мой онлайн-мод (DWMP)»** (`dwmp-only-116d39`, loader Doorstop) назначена
+Сборка **«DWMP Steam Mod»** (`dwmp-only-116d39`, loader Doorstop) назначена
 сборкой по умолчанию в `settings.json` (`defaultLegacyBuildId`). При выборе версии
 0.0.5 она автоматически выбирается в шапке. Проверка нажатия «ЗАПУСТИТЬ 0.0.5»
 через UI Automation:
 
 ```text
-selected = Мой онлайн-мод (DWMP)
+selected = DWMP Steam Mod
 DummyWar PID 14384 запущен
 dwmp.log: Manager created
 dwmp.log: Update check: latest 0.9.7, local 0.9.7
@@ -124,7 +124,7 @@ After remove, in profile: False
 ## Артефакты
 
 - `dist\DummyWarContentManager\DummyWarContentManager.exe`
-- `dist\DummyWarContentManager-1.1.0.zip`
+- `dist\DummyWarContentManager-1.2.0.zip`
 - `dist\SHA256SUMS.txt`
 
 SHA-256 ZIP: см. `dist\SHA256SUMS.txt` (файл обновляется при каждой перепаковке).
