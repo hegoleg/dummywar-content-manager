@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Media;
 using DWCM.Core;
 
@@ -59,6 +60,7 @@ public sealed class ToggleRow : INotifyPropertyChanged
 public sealed class CatalogRow : INotifyPropertyChanged
 {
     private ImageSource? _cover;
+    private InstalledMod? _installed;
 
     public required CatalogItem Item { get; init; }
     public string Title => Item.Title;
@@ -69,6 +71,25 @@ public sealed class CatalogRow : INotifyPropertyChanged
                                 (Item.Verified ? "  ✓ проверен" : "") +
                                 (Item.External ? "  ↗ внешний" : "");
     public string Initial => string.IsNullOrWhiteSpace(Title) ? "?" : Title[..1].ToUpperInvariant();
+
+    public InstalledMod? Installed
+    {
+        get => _installed;
+        set
+        {
+            if (ReferenceEquals(_installed, value)) return;
+            _installed = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsInstalled)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActionText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ActionStyle)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(InstalledVisibility)));
+        }
+    }
+
+    public bool IsInstalled => _installed != null;
+    public string ActionText => IsInstalled ? "Удалить" : Item.External ? "Открыть" : "Установить";
+    public Style? ActionStyle => (Style?)Application.Current?.TryFindResource(IsInstalled ? "DangerButton" : "AccentButton");
+    public Visibility InstalledVisibility => IsInstalled ? Visibility.Visible : Visibility.Collapsed;
 
     public ImageSource? Cover
     {
@@ -82,4 +103,6 @@ public sealed class CatalogRow : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    public override string ToString() => Title;
 }

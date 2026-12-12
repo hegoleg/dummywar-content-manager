@@ -274,16 +274,48 @@ public sealed class AppServices
     public async Task<InstalledMod> InstallCatalogAsync(CatalogItem item, BuildDefinition? legacyBuild, string? modernProfile,
         IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        if (item.External || string.IsNullOrEmpty(item.DownloadUrl))
+        if (item.External)
             throw new InvalidOperationException("Этот мод размещён автором на внешнем сайте: " + item.DownloadUrl);
         var temp = Path.Combine(Paths.CacheDir, "downloads");
         Directory.CreateDirectory(temp);
         var file = Path.Combine(temp, item.Id + ".zip");
         progress?.Report("Скачивание: " + item.Title);
-        await Catalog.DownloadAsync(item.Id, file, null, ct);
+        var lastPercent = -1;
+        var lastReport = DateTime.UtcNow;
+        var downloadProgress = new Progress<(long done, long total)>(p =>
+        {
+            var percent = p.total > 0 ? (int)(p.done * 100 / p.total) : -1;
+            if (percent >= 0)
+            {
+                if (percent == lastPercent) return;
+                lastPercent = percent;
+            }
+            else
+            {
+                if ((DateTime.UtcNow - lastReport).TotalMilliseconds < 250) return;
+                lastReport = DateTime.UtcNow;
+            }
+
+            var doneMb = p.done / 1024.0 / 1024.0;
+            var text = "Скачивание: " + doneMb.ToString("0.0") + " МБ";
+            if (p.total > 0)
+            {
+                var totalMb = p.total / 1024.0 / 1024.0;
+                text += " из " + totalMb.ToString("0.0") + " МБ";
+                if (percent >= 0) text += " (" + percent + "%)";
+            }
+            progress?.Report(text);
+        });
+        await Catalog.DownloadAsync(item.Id, file, downloadProgress, ct);
         try
         {
-            return InstallArchive(file, legacyBuild, modernProfile, progress == null ? null : new Progress<string>(s => progress.Report(s)), "catalog");
+            var mod = InstallArchive(file, legacyBuild, modernProfile, progress == null ? null : new Progress<string>(s => progress.Report(s)), "catalog");
+            if (mod.Kind != ContentKind.Mission && !string.IsNullOrWhiteSpace(item.Id))
+            {
+                mod.CatalogId = item.Id;
+                Mods.Save(mod);
+            }
+            return mod;
         }
         finally
         {

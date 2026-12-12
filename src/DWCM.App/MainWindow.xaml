@@ -324,12 +324,15 @@
                                                 <Border Style="{StaticResource Pill}" Margin="6,0,0,0">
                                                     <TextBlock Text="{Binding StatsText}" FontSize="10" Foreground="{StaticResource Muted}"/>
                                                 </Border>
+                                                <Border Style="{StaticResource Pill}" Margin="6,0,0,0" Visibility="{Binding InstalledVisibility}">
+                                                    <TextBlock Text="✓ установлен" FontSize="10" Foreground="#7BD88F"/>
+                                                </Border>
                                             </StackPanel>
                                             <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,5,0,0" MaxHeight="34" TextTrimming="CharacterEllipsis"/>
                                             <TextBlock Text="{Binding AuthorText}" Foreground="#5F6878" FontSize="10" Margin="0,4,0,0"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                                            <Button Content="Установить" Style="{StaticResource AccentButton}" Click="InstallCatalogMod_Click" Tag="{Binding}"/>
+                                            <Button Content="{Binding ActionText}" Style="{Binding ActionStyle}" Click="InstallCatalogMod_Click" Tag="{Binding}"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>

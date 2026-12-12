@@ -26,7 +26,7 @@
 
 ## Где взять
 
-Готовая сборка находится в `dist\DummyWarContentManager\DummyWarContentManager.exe` (framework-dependent, нужен .NET 8 Desktop Runtime), а готовый архив — `dist\DummyWarContentManager-1.3.0.zip`. **Папку `assets` рядом с exe нельзя удалять**: в ней лежит полная Mono BCL и шим DWMP. Для полностью автономной сборки:
+Готовая сборка находится в `dist\DummyWarContentManager\DummyWarContentManager.exe` (framework-dependent, нужен .NET 8 Desktop Runtime), а готовый архив — `dist\DummyWarContentManager-1.3.1.zip`. **Папку `assets` рядом с exe нельзя удалять**: в ней лежит полная Mono BCL и шим DWMP. Для полностью автономной сборки:
 
 ```powershell
 .\build.ps1 -SelfContained

@@ -124,7 +124,7 @@ After remove, in profile: False
 ## Артефакты
 
 - `dist\DummyWarContentManager\DummyWarContentManager.exe`
-- `dist\DummyWarContentManager-1.3.0.zip`
+- `dist\DummyWarContentManager-1.3.1.zip`
 - `dist\SHA256SUMS.txt`
 
 SHA-256 ZIP: см. `dist\SHA256SUMS.txt` (файл обновляется при каждой перепаковке).

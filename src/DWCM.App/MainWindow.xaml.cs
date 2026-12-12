@@ -278,6 +278,7 @@ public partial class MainWindow : Window
         try
         {
             _allMods = _s.Mods.All().Select(m => new ModRow { Mod = m }).ToList();
+            RefreshCatalogInstalledState();
             ApplyLibraryFilter();
             LibrarySummary.Text = $"Всего: {_allMods.Count} · .dwm: {_allMods.Count(m => m.Mod.IsModern)} · 0.0.5: {_allMods.Count(m => m.Mod.IsLegacy)}";
         }
@@ -298,10 +299,10 @@ public partial class MainWindow : Window
              m.Mod.PackageId.Contains(q, StringComparison.OrdinalIgnoreCase) ||
              m.Mod.Id.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
         ModsList.ItemsSource = rows;
-        LibrarySummary.Text = $"????????: {rows.Count} ?? {_allMods.Count} ? .dwm: {_allMods.Count(m => m.Mod.IsModern)} ? 0.0.5: {_allMods.Count(m => m.Mod.IsLegacy)}";
+        LibrarySummary.Text = $"Показано: {rows.Count} из {_allMods.Count} · .dwm: {_allMods.Count(m => m.Mod.IsModern)} · 0.0.5: {_allMods.Count(m => m.Mod.IsLegacy)}";
         LibraryEmpty.Text = _selectedKind == GameKind.Modern
-            ? "? ?????? 0.0.6 ???? ??? .dwm-?????. ?????????? ZIP ? .dwm ??? ???????? ???????."
-            : "? ?????? 0.0.5 ???? ??? ?????. ?????????? ZIP ? DLL/BepInEx ??? ???????? ???????.";
+            ? "В папке 0.0.6 пока нет .dwm-модов. Установите ZIP и .dwm для добавления модов."
+            : "В папке 0.0.5 пока нет модов. Установите ZIP и DLL/BepInEx для добавления модов.";
         LibraryEmpty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -774,6 +775,7 @@ public partial class MainWindow : Window
         {
             var items = _s.Catalog.LoadCache();
             if (items.Count > 0) _allCatalog = items.Select(i => new CatalogRow { Item = i }).ToList();
+            RefreshCatalogInstalledState();
             ApplyCatalogFilter();
             _ = LoadCatalogCoversAsync();
         }
@@ -795,6 +797,42 @@ public partial class MainWindow : Window
         CatalogSummary.Text = $"Каталог dummywar.dev · показано {rows.Count} из {_allCatalog.Count}";
     }
 
+    private void RefreshCatalogInstalledState()
+    {
+        if (_allCatalog.Count == 0) return;
+        var mods = _allMods.Count > 0 ? _allMods.Select(m => m.Mod).ToList() : _s.Mods.All();
+        foreach (var row in _allCatalog)
+            row.Installed = FindInstalled(row.Item, mods);
+    }
+
+    private static InstalledMod? FindInstalled(CatalogItem item, IEnumerable<InstalledMod> mods)
+    {
+        foreach (var mod in mods)
+        {
+            if (!string.IsNullOrWhiteSpace(mod.CatalogId) &&
+                string.Equals(mod.CatalogId, item.Id, StringComparison.OrdinalIgnoreCase))
+                return mod;
+        }
+
+        foreach (var mod in mods)
+        {
+            if (string.IsNullOrWhiteSpace(mod.SourceArchive)) continue;
+            var sourceName = Path.GetFileNameWithoutExtension(mod.SourceArchive);
+            if (string.Equals(sourceName, item.Id, StringComparison.OrdinalIgnoreCase))
+                return mod;
+        }
+
+        foreach (var mod in mods)
+        {
+            if (!string.Equals(mod.Source, "catalog", StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(mod.Title, item.Id, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mod.Title, item.Title, StringComparison.OrdinalIgnoreCase))
+                return mod;
+        }
+
+        return null;
+    }
+
     private void CatalogSearch_TextChanged(object sender, TextChangedEventArgs e) { if (!_loaded) return; ApplyCatalogFilter(); }
     private void CatalogFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!_loaded) return; ApplyCatalogFilter(); }
 
@@ -808,6 +846,7 @@ public partial class MainWindow : Window
             var items = await _s.RefreshCatalogAsync(new Progress<string>(s =>
                 Dispatcher.BeginInvoke(new Action(() => SetStatus(s)))));
             _allCatalog = items.Select(i => new CatalogRow { Item = i }).ToList();
+            RefreshCatalogInstalledState();
             ApplyCatalogFilter();
             SetStatus($"Каталог обновлён: {items.Count} модов.");
         }
@@ -877,30 +916,72 @@ public partial class MainWindow : Window
     private async void InstallCatalogMod_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not CatalogRow row) return;
+        var busy = false;
         try
         {
-            if (row.Item.External)
+            SetBusy(true, "Проверка " + row.Title + "…");
+            busy = true;
+
+            var installed = row.Installed ?? FindInstalled(row.Item, _allMods.Select(m => m.Mod));
+            if (installed != null)
             {
-                MessageBox.Show("Автор разместил мод на внешнем сайте:\n" + row.Item.DownloadUrl +
-                                "\n\nМенеджер не скачивает внешние файлы.", "Внешний мод",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
+                var where = installed.IsModern ? "из профиля 0.0.6" : "из сборок 0.0.5";
+                if (MessageBox.Show($"Удалить «{row.Title}»?\n\nМод будет удалён из библиотеки и {where}.",
+                        "Удаление мода", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    return;
+                SetStatus("Удаление " + row.Title + "…");
+                _s.RemoveMod(installed);
+                row.Installed = null;
+                SetStatus("Удалено: " + row.Title);
                 return;
             }
-            if (row.Item.Category == "0.0.5" && !_s.BepInEx.IsInstalled)
+
+            SetStatus("Загрузка карточки " + row.Title + "…");
+            var detail = await _s.Catalog.GetAsync(row.Item.Id);
+            var item = detail ?? row.Item;
+
+            if (item.External)
+            {
+                var url = item.DownloadUrl;
+                var page = "https://www.dummywar.dev/mods/view/" + Uri.EscapeDataString(item.Id);
+                var text = "Автор разместил мод на внешнем сайте.\n\nАвтоматическая установка для внешних ссылок недоступна.";
+                if (!string.IsNullOrWhiteSpace(url)) text += "\n\nСсылка: " + url;
+                text += "\n\nОткрыть страницу мода, где находится ссылка автора?";
+                if (MessageBox.Show(text, "Внешний мод", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+                    Process.Start(new ProcessStartInfo { FileName = page, UseShellExecute = true });
+                return;
+            }
+
+            if (item.Category == "0.0.5" && !_s.BepInEx.IsInstalled)
             {
                 if (MessageBox.Show("Для DLL-модов 0.0.5 нужен BepInEx. Скачать официальный BepInEx 5.4.23.6 x64 сейчас?",
                         "BepInEx", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 await _s.EnsureBepInExAsync(new Progress<string>(s => SetStatus(s)));
                 UpdateBepInExStatus();
             }
-            SetBusy(true, "Установка " + row.Title + "…");
-            var mod = await _s.InstallCatalogAsync(row.Item, _currentBuild?.Build,
+
+            SetStatus("Установка " + item.Title + "…");
+            var settled = false;
+            await _s.InstallCatalogAsync(item, _currentBuild?.Build,
                 ModernProfileCombo.SelectedItem as string,
-                new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s)))));
-            SetStatus("Установлено из каталога: " + mod.Title);
+                new Progress<string>(s =>
+                {
+                    if (settled) return;
+                    if (Dispatcher.CheckAccess()) SetStatus(s);
+                    else Dispatcher.BeginInvoke(new Action(() => { if (!settled) SetStatus(s); }));
+                }));
+            settled = true;
+            SetStatus("Установлено из каталога: " + item.Title);
         }
-        catch (Exception ex) { ShowError(ex); }
-        finally { SetBusy(false, ""); LoadLibrary(); LoadBuilds(); ReloadProfileCombo(); ReloadLegacyBuildCombo(); }
+        catch (Exception ex) { busy = false; ShowError(ex); }
+        finally
+        {
+            if (busy) SetBusy(false, "");
+            LoadLibrary();
+            LoadBuilds();
+            ReloadProfileCombo();
+            ReloadLegacyBuildCombo();
+        }
     }
 
     // ------------------------------------------------------------------ migration

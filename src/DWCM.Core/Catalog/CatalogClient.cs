@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -33,6 +34,7 @@ public sealed class CatalogClient
     public const long MaxDownloadBytes = 210L * 1024 * 1024;
 
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
 
     private const int MaxPages = 1000;
 
@@ -60,7 +62,7 @@ public sealed class CatalogClient
     public CatalogClient(AppPaths paths, HttpClient? http = null)
     {
         _paths = paths ?? throw new ArgumentNullException(nameof(paths));
-        _http = http ?? new HttpClient { Timeout = RequestTimeout };
+        _http = http ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     // ---------------------------------------------------------------- API
@@ -144,11 +146,13 @@ public sealed class CatalogClient
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
             request.Headers.TryAddWithoutValidation("Accept", "image/webp,image/png,image/jpeg,image/*");
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(RequestTimeout);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode) return null;
             if (response.Content.Headers.ContentLength is > 20 * 1024 * 1024) return null;
-            return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            return await response.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -184,17 +188,52 @@ public sealed class CatalogClient
             throw new CatalogException("no_file", $"У мода «{item.Title}» нет файла для скачивания.");
 
         var url = $"{DownloadBase}/{Uri.EscapeDataString(key)}";
+        var dir = Path.GetDirectoryName(Path.GetFullPath(destZip));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        var part = destZip + ".part";
+        try { if (File.Exists(part)) File.Delete(part); } catch { }
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                await DownloadBodyAsync(url, part, attempt > 0, progress, ct).ConfigureAwait(false);
+                File.Move(part, destZip, overwrite: true);
+                return Path.GetFullPath(destZip);
+            }
+            catch (CatalogException ex) when (attempt == 0 && (ex.Code == "network" || ex.Code == "timeout"))
+            {
+                Log.Warn("Каталог: повтор загрузки после ошибки: " + ex.Message);
+            }
+            catch
+            {
+                try { File.Delete(part); } catch { }
+                throw;
+            }
+        }
+
+        try { File.Delete(part); } catch { }
+        throw new CatalogException("network", "Не удалось скачать файл мода.");
+    }
+
+    private async Task DownloadBodyAsync(string url, string part, bool resume,
+        IProgress<(long done, long total)>? progress, CancellationToken ct)
+    {
+        var existing = resume && File.Exists(part) ? new FileInfo(part).Length : 0;
+
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
         req.Headers.TryAddWithoutValidation("Accept", "application/zip, application/octet-stream, */*");
+        if (existing > 0) req.Headers.Range = new RangeHeaderValue(existing, null);
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(RequestTimeout);
+        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        headerCts.CancelAfter(RequestTimeout);
 
         HttpResponseMessage resp;
         try
         {
-            resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token)
+            resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headerCts.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
@@ -208,6 +247,11 @@ public sealed class CatalogClient
 
         using (resp)
         {
+            if (resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && existing > 0)
+            {
+                try { File.Delete(part); } catch { }
+                throw new CatalogException("network", "Сервер отклонил продолжение загрузки.");
+            }
             if (!resp.IsSuccessStatusCode) throw StatusError(resp);
 
             var mediaType = resp.Content.Headers.ContentType?.MediaType;
@@ -217,55 +261,41 @@ public sealed class CatalogClient
                     $"Сервер вернул не ZIP-файл (Content-Type: {mediaType ?? "не указан"}).");
             }
 
+            var isPartial = resp.StatusCode == HttpStatusCode.PartialContent && existing > 0;
+            var offset = isPartial ? existing : 0;
             var contentLength = resp.Content.Headers.ContentLength;
-            if (contentLength is long announced && announced > MaxDownloadBytes)
+            var total = isPartial
+                ? resp.Content.Headers.ContentRange?.Length
+                  ?? (contentLength is long partialLength ? offset + partialLength : 0)
+                : contentLength ?? 0;
+
+            if (total > MaxDownloadBytes)
             {
                 throw new CatalogException("too_large",
-                    $"Файл слишком большой: {announced} байт (предел {MaxDownloadBytes}).");
+                    $"Файл слишком большой: {total} байт (предел {MaxDownloadBytes}).");
             }
 
-            // Заголовки получены — разрешаем длинному телу качаться дольше 30 секунд,
-            // отмена пользователя при этом продолжает действовать.
-            cts.CancelAfter(System.Threading.Timeout.Infinite);
+            headerCts.CancelAfter(Timeout.Infinite);
 
-            var dir = Path.GetDirectoryName(Path.GetFullPath(destZip));
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            bodyCts.CancelAfter(StallTimeout);
 
-            var part = destZip + ".part";
-            try { if (File.Exists(part)) File.Delete(part); } catch { }
-
-            var done = 0L;
-            var total = contentLength is long len ? len : 0L;
-            var expectZipMagic = !IsZipMediaType(mediaType);
-            progress?.Report((0, total));
+            var done = offset;
+            progress?.Report((done, total));
 
             try
             {
-                var header = new byte[2];
-                var headerLen = 0;
-
-                await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-                await using (var dst = new FileStream(part, FileMode.Create, FileAccess.Write,
-                                 FileShare.None, 81920, useAsync: true))
+                await using (var src = await resp.Content.ReadAsStreamAsync(bodyCts.Token).ConfigureAwait(false))
+                await using (var dst = new FileStream(part, isPartial ? FileMode.Append : FileMode.Create,
+                                 FileAccess.Write, FileShare.None, 81920, useAsync: true))
                 {
                     var buffer = new byte[81920];
 
                     while (true)
                     {
-                        var read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                        var read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), bodyCts.Token)
+                            .ConfigureAwait(false);
                         if (read <= 0) break;
-
-                        if (expectZipMagic && headerLen < 2)
-                        {
-                            var take = Math.Min(read, 2 - headerLen);
-                            for (var i = 0; i < take; i++) header[headerLen + i] = buffer[i];
-                            headerLen += take;
-                            if (headerLen >= 2 &&
-                                (header[0] != (byte)'P' || header[1] != (byte)'K'))
-                            {
-                                throw new CatalogException("content_type", "Сервер вернул не ZIP-файл.");
-                            }
-                        }
 
                         done += read;
                         if (done > MaxDownloadBytes)
@@ -274,26 +304,40 @@ public sealed class CatalogClient
                                 $"Файл больше предела {MaxDownloadBytes} байт.");
                         }
 
-                        await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                        await dst.WriteAsync(buffer.AsMemory(0, read), bodyCts.Token).ConfigureAwait(false);
+                        bodyCts.CancelAfter(StallTimeout);
                         progress?.Report((done, total));
                     }
                 }
-
-                if (done == 0)
-                    throw new CatalogException("empty", "Сервер вернул пустой файл.");
-                if (expectZipMagic && headerLen < 2)
-                    throw new CatalogException("content_type", "Сервер вернул не ZIP-файл.");
-
-                File.Move(part, destZip, overwrite: true);
             }
-            catch
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
             {
-                try { File.Delete(part); } catch { }
-                throw;
+                throw new CatalogException("timeout",
+                    $"Загрузка прервана: сервер не передавал данные {StallTimeout.TotalSeconds:0} секунд.", ex);
+            }
+            catch (HttpRequestException ex)
+            {
+                throw new CatalogException("network", "Ошибка загрузки файла мода: " + ex.Message, ex);
+            }
+            catch (IOException ex)
+            {
+                throw new CatalogException("network", "Ошибка загрузки файла мода: " + ex.Message, ex);
+            }
+
+            if (done == 0)
+                throw new CatalogException("empty", "Сервер вернул пустой файл.");
+            if (total > 0 && done < total)
+                throw new CatalogException("network",
+                    $"Загрузка оборвалась: получено {done} из {total} байт.");
+
+            using (var check = File.OpenRead(part))
+            {
+                var header = new byte[2];
+                var n = check.Read(header, 0, 2);
+                if (n < 2 || header[0] != (byte)'P' || header[1] != (byte)'K')
+                    throw new CatalogException("content_type", "Сервер вернул не ZIP-файл.");
             }
         }
-
-        return Path.GetFullPath(destZip);
     }
 
     // -------------------------------------------------------------- cache

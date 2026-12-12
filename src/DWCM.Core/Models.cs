@@ -71,6 +71,7 @@ public sealed class InstalledMod
     public string GameVersion { get; set; } = "";
     public string Source { get; set; } = "local";
     public string SourceArchive { get; set; } = "";
+    public string CatalogId { get; set; } = "";
     public string PackageId { get; set; } = "";
     public string Digest { get; set; } = "";
     public string StoragePath { get; set; } = "";
