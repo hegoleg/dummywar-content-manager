@@ -31,8 +31,8 @@ Supports both game branches:
 
 See the latest **Releases** page.
 
-- `DummyWarContentManager-1.3.1.zip` — small build; requires **.NET 8 Desktop Runtime**.
-- `DummyWarContentManager-1.3.1-selfcontained.zip` — no .NET installation required.
+- `DummyWarContentManager-1.4.0.zip` — small build; requires **.NET 8 Desktop Runtime**.
+- `DummyWarContentManager-1.4.0-selfcontained.zip` — no .NET installation required.
 
 **Keep the `assets` folder next to the exe.** It contains the full Mono BCL needed by BepInEx on DummyWar 0.0.5 (the game ships a stripped `mscorlib`) and the DWMP shim.
 

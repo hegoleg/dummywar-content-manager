@@ -19,7 +19,11 @@ public partial class App : Application
         try
         {
             var services = new AppServices();
-            var window = new MainWindow(services);
+            var startupUpdateError = UpdateHelper.TakeStartupError(AppContext.BaseDirectory);
+            if (startupUpdateError != null)
+                Log.Warn("Обновления: предыдущая установка не удалась (" + startupUpdateError.Code + ").");
+
+            var window = new MainWindow(services, startupUpdateError);
             MainWindow = window;
             window.Show();
         }

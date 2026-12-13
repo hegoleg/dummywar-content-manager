@@ -152,6 +152,7 @@ public sealed class AppSettings
     public string? LegacyGameRoot { get; set; }
     public string? ModernGameRoot { get; set; }
     public string? DefaultLegacyBuildId { get; set; }
+    public string? CatalogPinnedModId { get; set; }
     public string Language { get; set; } = "ru";
     public bool LaunchModernViaLauncher { get; set; }
     public bool FirstRunDone { get; set; }

@@ -67,7 +67,9 @@ Copy-Item (Join-Path $root "LICENSE") $publish -Force -ErrorAction SilentlyConti
 Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") $publish -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "TEST_REPORT.md") $publish -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $root "MIGRATION_REPORT.md") $publish -Force -ErrorAction SilentlyContinue
-"Version: 1.3.1" | Set-Content (Join-Path $publish "version.txt") -Encoding UTF8
+"Version: 1.4.0" | Set-Content (Join-Path $publish "version.txt") -Encoding UTF8
+$buildVariant = if ($SelfContained) { "self-contained" } else { "framework-dependent" }
+$buildVariant | Set-Content (Join-Path $publish "build-variant.txt") -Encoding ASCII
 
 Write-Host ""
 Write-Host "Done: $publish"

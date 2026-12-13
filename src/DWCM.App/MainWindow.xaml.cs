@@ -29,13 +29,21 @@ public partial class MainWindow : Window
     private bool _loadingLegacyBuilds;
     private bool _loadingVersion;
     private bool _loaded;
+    private bool _autoUpdateChecked;
+    private bool _updateCheckRunning;
+    private bool _updateInstalling;
     private int _busy;
+    private readonly UpdateChecker _updates = new();
+    private readonly UpdateInstaller _updateInstaller = new();
+    private readonly UpdateStartupError? _startupUpdateError;
+    private UpdateCheckResult? _availableUpdate;
     private GameKind _selectedKind = GameKind.Modern;
 
-    public MainWindow(AppServices services)
+    public MainWindow(AppServices services, UpdateStartupError? startupUpdateError = null)
     {
         InitializeComponent();
         _s = services;
+        _startupUpdateError = startupUpdateError;
         VersionText.Text = "v1.0 · " + typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         _s.Changed += OnServicesChanged;
         Log.LineWritten += OnLogLine;
@@ -44,6 +52,12 @@ public partial class MainWindow : Window
             _loaded = true;
             RefreshAll();
             SetStatus("Готово. Перетащите ZIP или .dwm в окно.");
+            if (_startupUpdateError != null)
+            {
+                ShowStartupUpdateError(_startupUpdateError);
+                return;
+            }
+            _ = CheckForUpdatesAsync(manual: false);
         };
     }
 
@@ -68,6 +82,302 @@ public partial class MainWindow : Window
             if (_busy == 0) StatusText.Text = line;
             StatusText.ToolTip = line;
         }));
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_updateCheckRunning)
+        {
+            if (manual) SetStatus("Проверка обновлений уже выполняется…");
+            return;
+        }
+        if (!manual && _autoUpdateChecked) return;
+        if (!manual) _autoUpdateChecked = true;
+
+        _updateCheckRunning = true;
+        if (manual) SetStatus("Проверка обновлений…");
+        try
+        {
+            var version = typeof(MainWindow).Assembly.GetName().Version ?? new Version(1, 0, 0);
+            var result = await _updates.CheckAsync(version);
+            if (!result.IsUpdateAvailable || string.IsNullOrWhiteSpace(result.ReleaseUrl))
+            {
+                if (result.Error == null)
+                {
+                    _availableUpdate = null;
+                    UpdateUpdateButtonUi();
+                }
+                if (manual)
+                {
+                    SetStatus(result.Error == null
+                        ? "У вас последняя версия DummyWar Content Manager."
+                        : "Не удалось проверить обновления. Подробности в журнале.");
+                }
+                return;
+            }
+
+            _availableUpdate = result;
+            UpdateUpdateButtonUi();
+
+            var install = await Dispatcher.InvokeAsync(() => ShowUpdatePrompt(result));
+            if (install) await RunUpdateAsync(result);
+        }
+        catch (Exception ex)
+        {
+            // Проверка обновлений не должна мешать запуску приложения.
+            Log.Warn("Обновления: " + ex.Message);
+            if (manual) SetStatus("Не удалось проверить обновления. Подробности в журнале.");
+        }
+        finally
+        {
+            _updateCheckRunning = false;
+        }
+    }
+
+    private async Task RunUpdateAsync(UpdateCheckResult result)
+    {
+        if (_updateInstalling) return;
+        if (!result.IsUpdateAvailable || result.LatestVersion == null)
+        {
+            ShowUpdateFailure("Нет данных об обновлении.", result.ReleaseUrl);
+            return;
+        }
+
+        _updateInstalling = true;
+        UpdateUpdateButtonUi();
+        SetBusy(true, "Подготовка обновления…");
+        var launched = false;
+        try
+        {
+            var installDir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+            var variant = UpdateBuildInfo.Detect(installDir);
+            Log.Info("Обновления: установка версии " + UpdateAssetSelector.FormatVersion(result.LatestVersion) +
+                     ", сборка " + (variant == UpdateBuildVariant.SelfContained ? "self-contained" : "framework-dependent") + ".");
+
+            var progress = new Progress<string>(SetStatus);
+            var prepared = await _updateInstaller.PrepareAsync(result, variant, installDir, progress);
+            var current = typeof(MainWindow).Assembly.GetName().Version ?? new Version(1, 0, 0);
+            var plan = UpdateHelper.CreatePlan(prepared, current, Environment.ProcessId);
+            UpdateHelper.WriteScript(plan);
+            var helper = UpdateHelper.Start(plan);
+            if (!await UpdateHelper.WaitUntilStartedAsync(plan, TimeSpan.FromSeconds(10)))
+            {
+                try { helper.Kill(true); } catch { }
+                try { Directory.Delete(prepared.TempRoot, true); } catch { }
+                throw new UpdateException("helper",
+                    "Помощник обновления не запустился. Проверьте, разрешён ли запуск PowerShell.");
+            }
+            launched = true;
+
+            Log.Info("Обновления: запущен помощник установки " + plan.HelperPath);
+            SetStatus("Установка обновления. Приложение перезапустится…");
+        }
+        catch (UpdateException ex)
+        {
+            Log.Warn("Обновления: " + ex.Message);
+            ShowUpdateFailure(ex.Message, result.ReleaseUrl);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Обновления", ex);
+            ShowUpdateFailure("Не удалось установить обновление: " + ex.Message, result.ReleaseUrl);
+        }
+        finally
+        {
+            if (!launched)
+            {
+                SetBusy(false, null);
+                _updateInstalling = false;
+                UpdateUpdateButtonUi();
+            }
+        }
+
+        if (launched)
+        {
+            SetBusy(false, null);
+            Application.Current.Shutdown(0);
+        }
+    }
+
+    private bool ShowUpdatePrompt(UpdateCheckResult result)
+    {
+        var version = result.LatestVersion == null
+            ? ""
+            : UpdateAssetSelector.FormatVersion(result.LatestVersion);
+        if (string.IsNullOrWhiteSpace(version)) return false;
+
+        var window = new Window
+        {
+            Title = "Обновление DummyWar Content Manager",
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Background = (Brush)Application.Current.Resources["Bg"],
+            Foreground = (Brush)Application.Current.Resources["Text"]
+        };
+
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Доступна новая версия " + version,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Текущая версия: " + UpdateAssetSelector.FormatVersion(result.CurrentVersion),
+            Foreground = (Brush)Application.Current.Resources["Muted"],
+            FontSize = 11,
+            Margin = new Thickness(0, 4, 0, 10)
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Обновление скачается с GitHub, будет проверено по SHA-256 и установлено автоматически. Приложение перезапустится.",
+            Foreground = (Brush)Application.Current.Resources["Muted"],
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 18, 0, 0)
+        };
+        var update = new Button
+        {
+            Content = "Обновить",
+            Width = 120,
+            IsDefault = true,
+            Style = (Style)Application.Current.Resources["AccentButton"]
+        };
+        var later = new Button
+        {
+            Content = "Позже",
+            Width = 100,
+            IsCancel = true,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        buttons.Children.Add(update);
+        buttons.Children.Add(later);
+        panel.Children.Add(buttons);
+        window.Content = panel;
+
+        var start = false;
+        update.Click += (_, _) => { start = true; window.DialogResult = true; };
+        later.Click += (_, _) => { window.DialogResult = false; };
+        window.Loaded += (_, _) => update.Focus();
+        window.ShowDialog();
+        return start;
+    }
+
+    private void UpdateUpdateButtonUi()
+    {
+        var hasUpdate = _availableUpdate?.LatestVersion != null;
+        UpdateButton.Style = (Style)Application.Current.Resources[hasUpdate ? "AccentButton" : "GhostButton"];
+        UpdateButton.Padding = hasUpdate ? new Thickness(12, 6, 12, 6) : new Thickness(0);
+
+        if (_updateInstalling)
+        {
+            UpdateButton.Content = "Обновление…";
+            UpdateButton.IsEnabled = false;
+            return;
+        }
+
+        UpdateButton.IsEnabled = true;
+        UpdateButton.Content = hasUpdate
+            ? "Обновить до " + UpdateAssetSelector.FormatVersion(_availableUpdate!.LatestVersion!)
+            : "Проверить обновления";
+    }
+
+    private void ShowStartupUpdateError(UpdateStartupError error)
+    {
+        var text = error.Code switch
+        {
+            "wait_timeout" => "Приложение не завершилось, поэтому обновление не установлено. Файлы не изменялись.",
+            "backup_failed" => "Не удалось создать резервную копию. Обновление не установлено, старая версия не изменена.",
+            "copy_failed" or "validate_failed" => "Не удалось скопировать файлы обновления. Старая версия восстановлена.",
+            "restart_failed" => "Не удалось запустить обновление. Старая версия восстановлена.",
+            "restore_failed" => "Не удалось восстановить предыдущую версию. Скачайте обновление вручную или переустановите менеджер.",
+            "access_denied" => "Нет прав на запись в папку установки. Запустите менеджер от имени администратора или скачайте обновление вручную.",
+            "hash" => "Контрольная сумма обновления не совпала. Установка отменена, старая версия не изменена.",
+            "network" or "timeout" => "Не удалось скачать обновление. Старая версия не изменена.",
+            "install_failed" => "Не удалось установить обновление. Подробности в журнале обновления.",
+            _ => "Не удалось установить обновление. Проверьте журнал обновления."
+        };
+        if (!string.IsNullOrWhiteSpace(error.LogPath))
+            text += "\n\nЖурнал обновления:\n" + error.LogPath;
+
+        if (UpdateAssetSelector.IsAllowedReleasePageUrl(error.ReleaseUrl))
+        {
+            var answer = MessageBox.Show(this, text + "\n\nОткрыть страницу загрузки?",
+                "Обновление DummyWar Content Manager",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer == MessageBoxResult.Yes) OpenReleasePage(error.ReleaseUrl);
+        }
+        else
+        {
+            MessageBox.Show(this, text, "Обновление DummyWar Content Manager",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        SetStatus("Обновление не установлено. Подробности в журнале.");
+    }
+
+    private void ShowUpdateFailure(string message, string releaseUrl)
+    {
+        SetStatus("Не удалось установить обновление. Подробности в журнале.");
+        var text = "Не удалось установить обновление DummyWar Content Manager.\n\n" +
+                   message + "\n\nСтарая версия осталась рабочей.";
+
+        if (UpdateAssetSelector.IsAllowedReleasePageUrl(releaseUrl))
+        {
+            var answer = MessageBox.Show(this, text + "\n\nОткрыть страницу загрузки?",
+                "Обновление DummyWar Content Manager",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (answer == MessageBoxResult.Yes) OpenReleasePage(releaseUrl);
+            return;
+        }
+
+        MessageBox.Show(this, text, "Обновление DummyWar Content Manager",
+            MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private void OpenReleasePage(string url)
+    {
+        if (!UpdateAssetSelector.IsAllowedReleasePageUrl(url))
+        {
+            SetStatus("Некорректная ссылка на страницу загрузки.");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Не удалось открыть страницу обновления: " + ex.Message);
+            MessageBox.Show(this, "Не удалось открыть браузер. Откройте страницу вручную:\n" + url,
+                "Обновление DummyWar Content Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private async void UpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateInstalling) return;
+
+        var pending = _availableUpdate;
+        if (pending != null && pending.IsUpdateAvailable)
+        {
+            await RunUpdateAsync(pending);
+            return;
+        }
+
+        await CheckForUpdatesAsync(manual: true);
     }
 
     private void RefreshAll()
@@ -221,6 +531,7 @@ public partial class MainWindow : Window
         LaunchViaLauncherCheck.IsChecked = _s.Settings.Current.LaunchModernViaLauncher;
         ModernPathBox.Text = _s.ModernGame?.Root ?? "";
         LegacyPathBox.Text = _s.LegacyGame?.Root ?? "";
+        UpdateUpdateButtonUi();
     }
 
     // ------------------------------------------------------------------ navigation
@@ -793,6 +1104,17 @@ public partial class MainWindow : Window
              r.Item.Tags.Any(t => t.Contains(q, StringComparison.CurrentCultureIgnoreCase))) &&
             (filter == 0 || (filter == 1 && r.Item.Category == "0.0.5") || (filter == 2 && r.Item.Category == "0.0.6")))
             .ToList();
+        // Local-only preference: keep the chosen catalogue item first without
+        // changing the public source or release notes.
+        var pinned = _s.Settings.Current.CatalogPinnedModId;
+        if (!string.IsNullOrWhiteSpace(pinned))
+        {
+            rows = rows.Select((row, index) => new { row, index })
+                .OrderByDescending(x => string.Equals(x.row.Item.Id, pinned, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(x => x.index)
+                .Select(x => x.row)
+                .ToList();
+        }
         CatalogList.ItemsSource = rows;
         CatalogSummary.Text = $"Каталог dummywar.dev · показано {rows.Count} из {_allCatalog.Count}";
     }

@@ -86,6 +86,10 @@ public static class Program
         catch (Exception ex) { Report("LegacyTests crashed", false, ex.ToString()); }
         try { CatalogTests.Run(Report); }
         catch (Exception ex) { Report("CatalogTests crashed", false, ex.ToString()); }
+        try { UpdateTests.Run(Report); }
+        catch (Exception ex) { Report("UpdateTests crashed", false, ex.ToString()); }
+        try { UpdateInstallTests.Run(Report); }
+        catch (Exception ex) { Report("UpdateInstallTests crashed", false, ex.ToString()); }
         try { ArchiveTests.Run(Report); }
         catch (Exception ex) { Report("ArchiveTests crashed", false, ex.ToString()); }
 

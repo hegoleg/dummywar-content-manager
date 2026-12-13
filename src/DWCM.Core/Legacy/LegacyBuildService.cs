@@ -367,7 +367,7 @@ public sealed class LegacyBuildService
         if (Directory.Exists(source))
             CopyDirectory(source, Path.Combine(root, "BepInEx"), result);
         else
-            result.Warnings.Add("? ????????????? BepInEx ??????????? ????? BepInEx.");
+            result.Warnings.Add("В установленной BepInEx отсутствует папка BepInEx.");
 
         // DummyWar 0.0.5 ships a heavily stripped mscorlib/System.Core: BepInEx
         // needs a full Mono BCL (Module.GetPEKind, Assembly.LoadFile, LINQ Cast,
@@ -377,7 +377,7 @@ public sealed class LegacyBuildService
         if (bcl != null)
             result.Files.Add("dll_search_path_override=" + bcl);
         else
-            result.Warnings.Add("?? ??????? ?????? Mono BCL (assets/MonoBcl). BepInEx ????? ?? ??????????? ?? ???? ????.");
+            result.Warnings.Add("Не найден полный Mono BCL (assets/MonoBcl). BepInEx может не запуститься на этой игре.");
 
         SetDoorstopConfig(
             Path.Combine(root, "doorstop_config.ini"),
@@ -430,7 +430,7 @@ public sealed class LegacyBuildService
             CopyFile(multiplayerIni, Path.Combine(pluginDir, "DummyWar_MP.ini"), result);
         }
         else
-            result.Warnings.Add("DummyWar_MP.ini ??? ? ????? ????.");
+            result.Warnings.Add("DummyWar_MP.ini нет в папке игры.");
 
         if (string.IsNullOrWhiteSpace(shimDllPath))
         {

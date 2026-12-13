@@ -1,19 +1,21 @@
 # DWCM — отчёт о проверке
 
-Дата: **2026-12-12**, время проверки: **17:20–17:34 +05:00**.
+Дата: **2026-12-13**, время проверки: **15:10–15:20 +05:00**.
 
 ## Сборка
 
 ```text
 DummyWarContentManager.sln  Release — успешно, 0 предупреждений, 0 ошибок
-dist\DummyWarContentManager\DummyWarContentManager.exe — 374 362 байта
+dist\DummyWarContentManager\DummyWarContentManager.exe — 1 041 177 байт
+dist\selfcontained-1.4.0\DummyWarContentManager\DummyWarContentManager.exe — 162 590 510 байт
 dist\DummyWarContentManager\assets\MonoBcl\mscorlib.dll — 4 638 208 байт
 dist\DummyWarContentManager\assets\DWMP.BepInExShim.dll — 5 120 байт
+version.txt — 1.4.0; build-variant.txt — framework-dependent / self-contained
 ```
 
 ## Автотесты
 
-`DWCM.SelfTest` (Release): **ALL TESTS PASSED**.
+`DWCM.SelfTest` (Release): **61 PASS / 0 FAIL, ALL TESTS PASSED**.
 
 Проверены:
 
@@ -22,7 +24,10 @@ dist\DummyWarContentManager\assets\DWMP.BepInExShim.dll — 5 120 байт
 - классификация архивов: flat DLL, BepInEx layout, wrapper-folder overlay;
 - сборки 0.0.5: Vanilla, Doorstop, BepInEx — layout, junction, hardlink, INI, плагины;
 - каталог dummywar.dev: парсинг, cache, external, download ZIP;
-- zip-slip и лимиты.
+- zip-slip и лимиты;
+- updater: проверка версии, выбор asset, URL allowlist, SHA-256/digest,
+  безопасная распаковка, ошибки, helper-скрипт, startup error report;
+- живое скачивание asset 1.3.1 с GitHub: 21 576 191 байт, SHA-256 совпал с digest.
 
 Команда:
 

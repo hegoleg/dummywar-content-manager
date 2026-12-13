@@ -449,7 +449,10 @@
                                            Foreground="{StaticResource Muted}" FontSize="11"/>
                                 <TextBlock Text="DummyWar принадлежит Smiling Snail Studios. Менеджер не содержит файлов игры и не изменяет базовую папку 0.0.5: сборки создаются в отдельной папке."
                                            Foreground="#5F6878" FontSize="10" Margin="0,6,0,0"/>
-                                <Button Content="Открыть журнал" Style="{StaticResource GhostButton}" HorizontalAlignment="Left" Padding="0" Margin="0,8,0,0" Click="OpenLog_Click"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button x:Name="UpdateButton" Content="Проверить обновления" Style="{StaticResource GhostButton}" Padding="0" Click="UpdateButton_Click"/>
+                                    <Button Content="Открыть журнал" Style="{StaticResource GhostButton}" Padding="0" Margin="14,0,0,0" Click="OpenLog_Click"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
