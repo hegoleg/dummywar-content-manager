@@ -222,6 +222,74 @@ public static class MissionFile
         catch (Exception ex) { error = "не удалось изменить карту миссии: " + ex.Message; return false; }
     }
 
+    /// <summary>
+    /// DummyWar 0.0.6 does not hand the player a soldier that starts inside a vehicle (Ride/Seat &gt;= 0):
+    /// the mission opens in observer mode instead. This is the normal format of 0.0.5 missions
+    /// ("Player" is a passenger of an APC/helicopter). Returns a copy of the JSON where ONLY that
+    /// player's entry is put on foot: Ride = -1, Seat = -1. Id, name, team, role, weapons, position,
+    /// briefing and every other entry (including the vehicle and its remaining crew) stay untouched.
+    /// A mission whose player is already on foot is returned unchanged (changed = false).
+    /// </summary>
+    public static bool NormalizePlayerToFoot(byte[] bytes, out byte[] normalized, out bool changed, out string error)
+    {
+        normalized = Array.Empty<byte>();
+        changed = false;
+        error = "";
+        if (bytes == null || bytes.Length == 0) { error = "пустой файл"; return false; }
+        if (bytes.Length > MaxBytes) { error = "файл слишком большой для миссии"; return false; }
+        string text;
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            text = reader.ReadToEnd();
+        }
+        catch (Exception ex) { error = "не удалось прочитать текст: " + ex.Message; return false; }
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject obj) { error = "корень JSON не объект"; return false; }
+            if (!obj.TryGetPropertyValue("Player", out var playerNode) || !TryReadInt(playerNode, out var playerId) || playerId <= 0)
+            {
+                normalized = bytes;
+                return true;
+            }
+            if (!obj.TryGetPropertyValue("Entries", out var entriesNode) || entriesNode is not JsonArray entries)
+            {
+                normalized = bytes;
+                return true;
+            }
+            foreach (var node in entries)
+            {
+                if (node is not JsonObject entry) continue;
+                if (!TryReadInt(entry["Id"], out var id) || id != playerId) continue;
+                // Only a soldier (Kind 0) can be possessed; leave malformed references for the game/validator.
+                if (!TryReadInt(entry["Kind"], out var kind) || kind != 0) { normalized = bytes; return true; }
+                var ride = TryReadInt(entry["Ride"], out var r) ? r : -1;
+                var seat = TryReadInt(entry["Seat"], out var s) ? s : -1;
+                if (ride < 0 && seat < 0) { normalized = bytes; return true; }
+                entry["Ride"] = -1;
+                entry["Seat"] = -1;
+                var options = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+                normalized = new UTF8Encoding(false).GetBytes(obj.ToJsonString(options));
+                changed = true;
+                return true;
+            }
+            normalized = bytes;
+            return true;
+        }
+        catch (Exception ex) { error = "не удалось проверить старт игрока: " + ex.Message; return false; }
+    }
+
+    private static bool TryReadInt(JsonNode? node, out int value)
+    {
+        value = 0;
+        if (node is JsonValue v)
+        {
+            if (v.TryGetValue<int>(out value)) return true;
+            if (v.TryGetValue<long>(out var l) && l >= int.MinValue && l <= int.MaxValue) { value = (int)l; return true; }
+        }
+        return false;
+    }
+
     /// <summary>File name the game itself uses for a mission title, made safe for Windows.</summary>
     public static string SafeFileName(string title, int maxLength = 96)
     {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using DWCM.Core;
 
@@ -67,10 +68,11 @@ public static class LegacyTests
             Version = "0.0.5"
         };
 
-        // --- fake plugin payload ----------------------------------------
+        // --- library mods use a payload/ wrapper (as ArchiveInstaller creates) ---
         var pluginRoot = Path.Combine(temp, "mods", "plugin");
-        WriteFile(pluginRoot, "TestPlugin.dll", "plugin-binary");
-        WriteFile(pluginRoot, "data/config.cfg", "cfg");
+        WriteFile(pluginRoot, "payload/TestPlugin.dll", "plugin-binary");
+        WriteFile(pluginRoot, "payload/data/config.cfg", "cfg");
+        WriteFile(pluginRoot, "payload/TestPlugin.cfg", "[General]\nEnabled = true\n");
         WriteFile(pluginRoot, "mod.json", "{\"id\":\"plugin\"}");
         var pluginMod = new InstalledMod
         {
@@ -78,6 +80,18 @@ public static class LegacyTests
             Title = "Test Plugin",
             Kind = ContentKind.LegacyPlugin,
             StoragePath = pluginRoot
+        };
+
+        // Backward compatibility: an older/hand-made library entry without payload/.
+        var flatPluginRoot = Path.Combine(temp, "mods", "flat-plugin");
+        WriteFile(flatPluginRoot, "FlatPlugin.dll", "flat-binary");
+        WriteFile(flatPluginRoot, "FlatPlugin.cfg", "[General]\nEnabled = true\n");
+        var flatPluginMod = new InstalledMod
+        {
+            Id = "flat-plugin",
+            Title = "Flat Plugin",
+            Kind = ContentKind.LegacyPlugin,
+            StoragePath = flatPluginRoot
         };
 
         // --- Vanilla -----------------------------------------------------
@@ -165,7 +179,7 @@ public static class LegacyTests
         BuildResult? bepInExResult = null;
         Check(report, "Legacy/BepInEx/prepare", () =>
         {
-            bepInExResult = service.Prepare(bepInExBuild, game, new[] { pluginMod });
+            bepInExResult = service.Prepare(bepInExBuild, game, new[] { pluginMod, flatPluginMod });
         });
 
         if (bepInExResult is { } b)
@@ -179,7 +193,9 @@ public static class LegacyTests
                 MustFile(b.Root, Path.Combine("BepInEx", "core", "BepInEx.dll"));
                 MustFile(b.Root, Path.Combine("BepInEx", "plugins", "Test_Plugin", "TestPlugin.dll"));
                 MustFile(b.Root, Path.Combine("BepInEx", "plugins", "Test_Plugin", "data", "config.cfg"));
+                MustFile(b.Root, Path.Combine("BepInEx", "config", "TestPlugin.cfg"));
                 MustNotExist(b.Root, Path.Combine("BepInEx", "plugins", "Test_Plugin", "mod.json"));
+                MustNotExist(b.Root, Path.Combine("BepInEx", "plugins", "Test_Plugin", "payload"));
                 MustFile(b.Root, "DWCM_BUILD.json");
 
                 var manifest = File.ReadAllText(Path.Combine(b.Root, "DWCM_BUILD.json"));
@@ -187,6 +203,12 @@ public static class LegacyTests
                     throw new Exception("DWCM_BUILD.json не содержит modIds.");
                 if (!manifest.Contains("\"plugin\"", StringComparison.Ordinal))
                     throw new Exception("DWCM_BUILD.json не содержит id мода.");
+            });
+
+            Check(report, "Legacy/BepInEx/flat-library-fallback", () =>
+            {
+                MustFile(b.Root, Path.Combine("BepInEx", "plugins", "Flat_Plugin", "FlatPlugin.dll"));
+                MustFile(b.Root, Path.Combine("BepInEx", "config", "FlatPlugin.cfg"));
             });
 
             Check(report, "Legacy/BepInEx/ini", () =>
@@ -197,6 +219,107 @@ public static class LegacyTests
             });
 
             Check(report, "Legacy/BepInEx/validate", () => MustBeEmpty(service.Validate(bepInExBuild), "Validate"));
+        }
+
+        // --- production installer -> library -> build (real payload layout) ---
+        var archives = Path.Combine(temp, "archives");
+        var overlayZip = Path.Combine(archives, "real-overlay.zip");
+        WriteZip(overlayZip,
+            ("BepInEx/plugins/RealLayout/RealLayout.dll", "overlay-dll"),
+            ("readme.txt", "overlay-readme"),
+            ("DummyWar.Multiplayer.dll", "overlay-dwmp"));
+        var inspector = new ArchiveInspector(paths);
+        var archiveInstaller = new ArchiveInstaller(paths, new ModStore(paths));
+
+        ArchiveInspection? overlayInspection = null;
+        Check(report, "Legacy/real-overlay/classified", () =>
+        {
+            overlayInspection = inspector.Inspect(overlayZip);
+            if (overlayInspection.Kind != ContentKind.Overlay)
+                throw new Exception("Ожидался Overlay, получено " + overlayInspection.Kind);
+        });
+
+        InstalledMod? realOverlay = null;
+        Check(report, "Legacy/real-overlay/installed-with-payload", () =>
+        {
+            if (overlayInspection == null) throw new Exception("Нет результата Inspect.");
+            realOverlay = archiveInstaller.InstallLegacy(overlayInspection, "selftest");
+            MustFile(realOverlay.StoragePath, Path.Combine("payload", "BepInEx", "plugins", "RealLayout", "RealLayout.dll"));
+        });
+
+        var overlayBuild = NewBuild("real-overlay-layout", LegacyLoader.BepInEx);
+        BuildResult? overlayResult = null;
+        Check(report, "Legacy/real-overlay/prepare", () =>
+        {
+            if (realOverlay == null) throw new Exception("Мод не установлен.");
+            overlayResult = service.Prepare(overlayBuild, game, new[] { realOverlay });
+        });
+
+        if (overlayResult is { } ov)
+        {
+            Check(report, "Legacy/real-overlay/layout", () =>
+            {
+                var dll = Path.Combine(ov.Root, "BepInEx", "plugins", "RealLayout", "RealLayout.dll");
+                if (!File.Exists(dll) || File.ReadAllText(dll) != "overlay-dll")
+                    throw new Exception("DLL оверлея не попала в BepInEx/plugins от корня сборки.");
+                MustFile(ov.Root, "readme.txt");
+                MustNotExist(ov.Root, "payload");
+                MustNotExist(ov.Root, Path.Combine("BepInEx", "plugins", "RealLayout", "payload"));
+            });
+        }
+
+        var flatZip = Path.Combine(archives, "real-plugin.zip");
+        WriteZip(flatZip,
+            ("ProbePlugin.dll", "flat-dll"),
+            ("ProbePlugin.cfg", "[General]\nEnabled = true\n"),
+            ("assets/data.bin", "plugin-data"));
+        var flatInspection = inspector.Inspect(flatZip);
+        var realPlugin = archiveInstaller.InstallLegacy(flatInspection, "selftest");
+        var realPluginBuild = NewBuild("real-plugin-layout", LegacyLoader.BepInEx);
+        BuildResult? realPluginResult = null;
+        Check(report, "Legacy/real-plugin/prepare", () =>
+        {
+            MustFile(realPlugin.StoragePath, Path.Combine("payload", "ProbePlugin.dll"));
+            realPluginResult = service.Prepare(realPluginBuild, game, new[] { realPlugin });
+        });
+
+        if (realPluginResult is { } rp)
+        {
+            Check(report, "Legacy/real-plugin/layout", () =>
+            {
+                MustFile(rp.Root, Path.Combine("BepInEx", "plugins", "ProbePlugin", "ProbePlugin.dll"));
+                MustFile(rp.Root, Path.Combine("BepInEx", "plugins", "ProbePlugin", "assets", "data.bin"));
+                MustFile(rp.Root, Path.Combine("BepInEx", "config", "ProbePlugin.cfg"));
+                MustNotExist(rp.Root, Path.Combine("BepInEx", "plugins", "ProbePlugin", "payload"));
+            });
+        }
+
+        // An overlay can also carry DWMP's loader DLL; Doorstop must find it inside payload/.
+        var gameNoDwmp = Path.Combine(temp, "DummyWar-nodwmp");
+        WriteFile(gameNoDwmp, "DummyWar.exe", "fake-dummywar-exe");
+        WriteFile(gameNoDwmp, "UnityPlayer.dll", "fake");
+        WriteFile(gameNoDwmp, "winhttp.dll", "base-winhttp");
+        WriteFile(gameNoDwmp, "doorstop_config.ini", "[General]\nenabled=false\n");
+        Directory.CreateDirectory(Path.Combine(gameNoDwmp, "DummyWar_Data", "Managed"));
+        Directory.CreateDirectory(Path.Combine(gameNoDwmp, "MonoBleedingEdge"));
+        var gameNoDwmpInfo = new GameInstallInfo { Root = gameNoDwmp, Kind = GameKind.Legacy, Version = "0.0.5" };
+        var overlayDoorstop = NewBuild("real-overlay-doorstop", LegacyLoader.Doorstop);
+        BuildResult? overlayDoorstopResult = null;
+        Check(report, "Legacy/real-overlay/prepare-doorstop", () =>
+        {
+            if (realOverlay == null) throw new Exception("Мод не установлен.");
+            overlayDoorstopResult = service.Prepare(overlayDoorstop, gameNoDwmpInfo, new[] { realOverlay });
+        });
+
+        if (overlayDoorstopResult is { } od)
+        {
+            Check(report, "Legacy/real-overlay/doorstop-uses-payload-loader", () =>
+            {
+                var loader = Path.Combine(od.Root, "DummyWar.Multiplayer.dll");
+                if (!File.Exists(loader) || File.ReadAllText(loader) != "overlay-dwmp")
+                    throw new Exception("DummyWar.Multiplayer.dll оверлея не найден в payload/.");
+                MustFile(od.Root, Path.Combine("BepInEx", "plugins", "RealLayout", "RealLayout.dll"));
+            });
         }
 
         // --- the base game must never be modified ------------------------
@@ -325,6 +448,20 @@ public static class LegacyTests
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         File.WriteAllBytes(path, content);
+    }
+
+    private static void WriteZip(string path, params (string Name, string Content)[] entries)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using var stream = File.Create(path);
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
+        foreach (var (name, content) in entries)
+        {
+            using var entry = zip.CreateEntry(name).Open();
+            var bytes = System.Text.Encoding.UTF8.GetBytes(content);
+            entry.Write(bytes, 0, bytes.Length);
+        }
     }
 
     private static void DeleteTree(string path)

@@ -45,6 +45,14 @@ public sealed class AppServices
         Missions = new MissionStore(Paths);
         RefreshGames();
         try { Profiles.EnsureDefaultAndActive(); } catch (Exception ex) { Log.Warn("profiles: " + ex.Message); }
+        // Source-level compatibility fix: missions made in 0.0.5 often store the Player as a vehicle passenger,
+        // which makes 0.0.6 start in observer mode. Repair every such installed mission once, with backups.
+        try
+        {
+            var repaired = Missions.RepairPlayerSpawns();
+            if (repaired.Count > 0) Log.Info("Миссии с исправленным стартом игрока: " + string.Join(", ", repaired));
+        }
+        catch (Exception ex) { Log.Warn("missions player-start repair: " + ex.Message); }
     }
 
     public void RefreshGames()
@@ -194,6 +202,14 @@ public sealed class AppServices
     {
         Missions.Remove(mission);
         NotifyChanged();
+    }
+
+    /// <summary>Puts the Player entry of every installed mission on foot if it was a vehicle passenger (0.0.6 observer bug).</summary>
+    public List<string> RepairMissionPlayers()
+    {
+        var repaired = Missions.RepairPlayerSpawns();
+        if (repaired.Count > 0) NotifyChanged();
+        return repaired;
     }
 
     /// <summary>Adapts an installed mission to the 0.0.6 map (SummerSteppe) in place, with a backup.</summary>

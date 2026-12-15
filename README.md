@@ -17,6 +17,7 @@ Supports both game branches:
 
 - **Drag & drop** any ZIP, `.dwm`, mission `.json`, or folder. Automatic detection of `.dwm`, BepInEx plugins, game overlays, and genuine DummyWar missions.
 - **DummyWar missions** — drop a mission `.json` (or a ZIP with missions): DWCM validates it, shows title, map and unit counts, and installs it into `Documents\DummyWar\Missions`. The **Missions** tab lists installed missions and lets you add, open the folder, and delete them. The official DummyWar Launcher does not install missions — use Content Manager for that.
+- **Player start fix for 0.0.6 (source-level)** — DummyWar 0.0.6 opens a mission in observer mode when its `Player` entry is a vehicle passenger (`Ride`/`Seat` >= 0, common in 0.0.5 missions). DWCM now automatically puts that single entry on foot (`Ride = -1`, `Seat = -1`) on every mission install, on the "Для 0.0.6" adaptation and for all already installed missions when DWCM starts. Name, team, role, weapons, coordinates, the vehicle and all other entries stay unchanged; originals are backed up under `backups\missions`. Missions whose player is already on foot are not touched.
 - **Map compatibility with 0.0.6** — DummyWar 0.0.6 lists only missions for its map `SummerSteppe` ("Fields of Sorrow"). Missions for old 0.0.5 maps (`EasternBattle`, `DeadGround`, `CombatZone`) are installed but flagged as 0.0.5-only and never appear in the 0.0.6 Missions menu. DWCM warns at install time and offers to adapt the mission to SummerSteppe; for installed missions the **"Для 0.0.6"** button does the same in place (only `Map` changes — placement, coordinates and briefing stay untouched; the old file is backed up). Without adaptation such a mission stays installed for DummyWar 0.0.5, where its map exists.
 - **`.dwm` validation** — `manifest.json`, `checksums.json`, per-file SHA-256, package digest.
 - **0.0.6 profiles** — reads/writes the game's own profile format and active profile.
@@ -33,8 +34,8 @@ Supports both game branches:
 
 See the latest **Releases** page.
 
-- `DummyWarContentManager-1.5.1.zip` — small build; requires **.NET 8 Desktop Runtime**.
-- `DummyWarContentManager-1.5.1-selfcontained.zip` — no .NET installation required.
+- `DummyWarContentManager-1.5.3.zip` — small build; requires **.NET 8 Desktop Runtime**.
+- `DummyWarContentManager-1.5.3-selfcontained.zip` — no .NET installation required.
 
 **Keep the `assets` folder next to the exe.** It contains the full Mono BCL needed by BepInEx on DummyWar 0.0.5 (the game ships a stripped `mscorlib`) and the DWMP shim.
 

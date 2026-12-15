@@ -1,3 +1,47 @@
+# DummyWar Content Manager 1.5.3
+
+Исправление: моды для DummyWar 0.0.5, устанавливаемые через Content Manager, теперь попадают в сборку в правильные папки. Включает исправление миссий из 1.5.2.
+
+## Что в 1.5.3
+
+- **Причина:** `ArchiveInstaller` сохраняет файлы 0.0.5-мода в библиотеку как `library\legacy\<id>\payload\...`, а `StoragePath` указывает на родительскую папку. `LegacyBuildService` копировал из корня библиотеки, поэтому:
+  - overlay-моды вроде LittleBird (`BepInEx/plugins/LittleBird/LittleBird.dll` внутри архива) оказывались в `game\payload\BepInEx\plugins\...` — вне `BepInEx\plugins`; лог BepInEx показывал `0 plugins to load`;
+  - обычные плагины (RealTrauma) попадали в `BepInEx\plugins\<Title>\payload\` вместо нормального корня, а их `.cfg` не копировался в `BepInEx\config`.
+- **Исправление:** `LegacyBuildService.ResolvePayloadRoot` выбирает `StoragePath\payload` как корень файлов для `LegacyPlugin` и `Overlay`; поиск loader-DLL оверлея (`DummyWar.Multiplayer.dll`) для Doorstop тоже идёт по `payload`. Для старых/самодельных записей без папки `payload` используется сам `StoragePath`.
+- **Существующие сборки:** переустанавливать моды не нужно — достаточно заново подготовить сборку 0.0.5 (кнопка подготовки или запуск сборки). Файлы в библиотеке CM уже лежат правильно.
+- **Self-test:** **136 PASS / 0 FAIL** (+9 проверок: реальная структура `payload`, плоский плагин и его `.cfg`, overlay-архив через `ArchiveInstaller`, отсутствие лишней папки `payload` в сборке, поиск loader-DLL в overlay, fallback без `payload`).
+
+## Проверено без запуска игры
+
+- настоящий `LittleBird-0.1.0-BepInEx.zip`: после установки и подготовки сборки `BepInEx\plugins\LittleBird\LittleBird.dll` на месте, лишнего `game\payload` нет;
+- синтетический архив с `ProbePlugin.dll` + `ProbePlugin.cfg`: DLL и данные лежат в `BepInEx\plugins\ProbePlugin\`, конфиг — в `BepInEx\config\ProbePlugin.cfg`;
+- существующая сборка «Моды 0.0.5» переподготовлена исправленным менеджером, LittleBird.dll появился в её `BepInEx\plugins\LittleBird\`.
+
+---
+
+# DummyWar Content Manager 1.5.2
+
+Исправление: миссии больше не запускаются за наблюдателя, если игрок в сценарии был пассажиром техники.
+
+## Что в 1.5.2
+
+- **Причина:** DummyWar 0.0.6 не передаёт управление игроку, если запись `Player` имеет `Ride`/`Seat` >= 0 (пассажир машины/вертолёта). Для многих миссий 0.0.5 это норма: например, в «Операции "Tamplier"» `Sgt. Morozov` сидел в M113, в «Трёхглавом Орле» `Pvt. Novikov` — в Ми-8. Игра показывала `OBSERVER`, пока игрок не пересядет вручную.
+- **Исправление в исходниках, а не в отдельных миссиях:** `MissionFile.NormalizePlayerToFoot` находит запись `Player` (Kind 0) и ставит только ей `Ride = -1`, `Seat = -1`. Остальные поля записи (Id, имя, команда, роль, оружие, `At`), техника с остальным экипажем, другие записи и брифинг не меняются.
+- Работает автоматически:
+  - при установке любой миссии через Content Manager (`MissionStore.Install` → нормализация перед записью в `Documents\DummyWar\Missions`);
+  - при адаптации установленной миссии кнопкой «Для 0.0.6» (`MissionStore.AdaptMap` теперь лечит и карту, и старт);
+  - для всех уже установленных миссий при запуске DWCM (`MissionStore.RepairPlayerSpawns` из конструктора `AppServices`), с бэкапом исходного файла в `backups\missions\<дата-время>\`;
+  - повторный запуск — no-op; миссии с пешим игроком не изменяются.
+- Логи: `Старт игрока исправлен (пассажир → пеший): «…»`.
+- Self-test: **127 PASS / 0 FAIL** (+16 новых проверок: нормализация, сохранность всех остальных полей, идемпотентность, установка, ремонт уже установленных миссий, авторемонт при старте, бэкап).
+
+## Проверено в игре
+
+- «Операция "Tamplier"» (наша карта `EasternBattle`): после исправления — вид от первого лица, `CAM 2 SGT. MOROZOV`, `FIT TO FIGHT`, здоровье/оружие/боеприпасы, бой 13:12; `Sgt. Morozov` остался на стороне Bravo (RGF, woodland).
+- «Трёхглавый Орёл» (`SummerSteppe`): вид от первого лица, `CAM 7 PVT. NOVIKOV HELMET, RIGHT SIDE`, `FIT TO FIGHT`, Alpha 34 / Bravo 8, вертолёт Ми-8 и десант рядом; `Pvt. Novikov` остался в своём ВДВ-снаряжении (команда RGF).
+
+---
+
 # DummyWar Content Manager 1.5.1
 
 Исправление: миссии для старых карт 0.0.5 не появлялись в DummyWar 0.0.6.

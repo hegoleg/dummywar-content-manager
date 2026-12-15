@@ -87,6 +87,19 @@ public sealed class MissionStore
                 log?.Invoke("Миссия «" + parsed.Title + "» адаптирована для карты " + MissionMaps.Describe(parsed.Map) + "…");
             }
 
+            // DummyWar 0.0.6 opens missions in observer mode if the Player entry starts as a vehicle
+            // passenger. Put that one entry on foot before it reaches the game's Missions folder.
+            if (!MissionFile.NormalizePlayerToFoot(bytes, out var onFootBytes, out var playerMovedOnFoot, out var playerFixError))
+                throw new InvalidDataException($"Миссия «{parsed.Title}»: {playerFixError}");
+            if (playerMovedOnFoot)
+            {
+                bytes = onFootBytes;
+                if (!MissionFile.TryParse(bytes, source.Title, out parsed, out parseError) || parsed == null)
+                    throw new InvalidDataException($"Миссия «{source.Title}»: {parseError}");
+                log?.Invoke("Игрок миссии «" + parsed.Title + "» высажен на землю, чтобы 0.0.6 начинала бой за игрока, а не за наблюдателя.");
+                Log.Info("Старт игрока исправлен (пассажир → пеший): «" + parsed.Title + "»");
+            }
+
             var same = existing.FirstOrDefault(m => string.Equals(m.Title, parsed.Title, StringComparison.OrdinalIgnoreCase));
             var target = same?.FilePath ?? Path.Combine(_paths.MissionsDir, MissionFile.SafeFileName(parsed.Title) + ".json");
             var targetFull = Path.GetFullPath(target);
@@ -149,17 +162,25 @@ public sealed class MissionStore
 
         var target = MissionMaps.Canonical(mapKey);
         if (target.Length == 0) throw new InvalidOperationException("Не указана карта для адаптации.");
-        if (string.Equals(parsed.Map, target, StringComparison.Ordinal))
+        var mapChanged = !string.Equals(parsed.Map, target, StringComparison.Ordinal);
+        if (mapChanged)
+        {
+            if (!MissionFile.RemapMap(bytes, target, out var remapped, out var remapError))
+                throw new InvalidDataException(remapError);
+            bytes = remapped;
+        }
+        // The same button also fixes the 0.0.6 observer-only start of old missions whose Player was a passenger.
+        if (!MissionFile.NormalizePlayerToFoot(bytes, out var onFoot, out var playerMovedOnFoot, out var playerFixError))
+            throw new InvalidDataException(playerFixError);
+        if (playerMovedOnFoot) bytes = onFoot;
+        if (!mapChanged && !playerMovedOnFoot)
             return new MissionInfo
             {
                 Title = parsed.Title, Map = parsed.Map, Briefing = parsed.Briefing, Objective = parsed.Objective, Weather = parsed.Weather,
                 Soldiers = parsed.Soldiers, Vehicles = parsed.Vehicles, Objects = parsed.Objects,
                 FilePath = fileFull, ModifiedAt = info.LastWriteTime, SizeBytes = bytes.Length
             };
-
-        if (!MissionFile.RemapMap(bytes, target, out var remapped, out var remapError))
-            throw new InvalidDataException(remapError);
-        if (!MissionFile.TryParse(remapped, mission.Title, out var adapted, out var adaptedError) || adapted == null)
+        if (!MissionFile.TryParse(bytes, mission.Title, out var adapted, out var adaptedError) || adapted == null)
             throw new InvalidDataException("После адаптации миссия не читается: " + adaptedError);
 
         try
@@ -171,17 +192,70 @@ public sealed class MissionStore
         catch (Exception ex) { Log.Warn("missions backup: " + ex.Message); }
 
         var tmp = fileFull + ".dwcm-part";
-        File.WriteAllBytes(tmp, remapped);
+        File.WriteAllBytes(tmp, bytes);
         if (File.Exists(fileFull)) File.Delete(fileFull);
         File.Move(tmp, fileFull);
-        Log.Info($"Миссия «{adapted.Title}» адаптирована: {parsed.Map} → {adapted.Map} ({fileFull})");
+        if (mapChanged) Log.Info($"Миссия «{adapted.Title}» адаптирована: {parsed.Map} → {adapted.Map} ({fileFull})");
+        if (playerMovedOnFoot) Log.Info($"Старт игрока исправлен (пассажир → пеший): «{adapted.Title}» ({fileFull})");
         var fileInfo = new FileInfo(fileFull);
         return new MissionInfo
         {
             Title = adapted.Title, Map = adapted.Map, Briefing = adapted.Briefing, Objective = adapted.Objective, Weather = adapted.Weather,
             Soldiers = adapted.Soldiers, Vehicles = adapted.Vehicles, Objects = adapted.Objects,
-            FilePath = fileFull, ModifiedAt = fileInfo.LastWriteTime, SizeBytes = remapped.Length
+            FilePath = fileFull, ModifiedAt = fileInfo.LastWriteTime, SizeBytes = bytes.Length
         };
+    }
+
+    /// <summary>
+    /// Repairs already installed missions for DummyWar 0.0.6: any mission whose Player entry is a passenger
+    /// of a vehicle is rewritten with that entry on foot (Ride/Seat = -1), with a backup of the old file.
+    /// Missions already on foot are not touched. Returns the titles that were repaired.
+    /// </summary>
+    public List<string> RepairPlayerSpawns(Action<string>? log = null)
+    {
+        var repaired = new List<string>();
+        string dirFull;
+        try { dirFull = Path.GetFullPath(_paths.MissionsDir); } catch { return repaired; }
+        if (!System.IO.Directory.Exists(dirFull)) return repaired;
+        foreach (var file in System.IO.Directory.EnumerateFiles(dirFull, "*.json", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var fileFull = Path.GetFullPath(file);
+                if (!IsInside(dirFull, fileFull)) continue;
+                var info = new FileInfo(fileFull);
+                if (!info.Exists || info.Length == 0 || info.Length > MissionFile.MaxBytes) continue;
+                var bytes = File.ReadAllBytes(fileFull);
+                if (!MissionFile.TryParse(bytes, Path.GetFileNameWithoutExtension(fileFull), out var parsed, out _) || parsed == null) continue;
+                if (!MissionFile.NormalizePlayerToFoot(bytes, out var normalized, out var changed, out var error))
+                {
+                    Log.Warn("missions player-start check: " + fileFull + ": " + error);
+                    continue;
+                }
+                if (!changed) continue;
+                if (!MissionFile.TryParse(normalized, parsed.Title, out var fixedInfo, out var parseError) || fixedInfo == null)
+                {
+                    Log.Warn("missions player-start fix produced unreadable mission: " + parseError);
+                    continue;
+                }
+                try
+                {
+                    var backupDir = Path.Combine(_paths.BackupsDir, "missions", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+                    System.IO.Directory.CreateDirectory(backupDir);
+                    File.Copy(fileFull, Path.Combine(backupDir, Path.GetFileName(fileFull)), true);
+                }
+                catch (Exception ex) { Log.Warn("missions backup: " + ex.Message); }
+                var tmp = fileFull + ".dwcm-part";
+                File.WriteAllBytes(tmp, normalized);
+                if (File.Exists(fileFull)) File.Delete(fileFull);
+                File.Move(tmp, fileFull);
+                repaired.Add(fixedInfo.Title);
+                Log.Info($"Старт игрока исправлен (пассажир → пеший): «{fixedInfo.Title}» ({fileFull})");
+                log?.Invoke("Миссия «" + fixedInfo.Title + "»: игрок будет появляться на земле, а не в технике — запуск за игрока.");
+            }
+            catch (Exception ex) { Log.Warn("missions player-start repair: " + ex.Message); }
+        }
+        return repaired;
     }
 
     public void Remove(MissionInfo mission)

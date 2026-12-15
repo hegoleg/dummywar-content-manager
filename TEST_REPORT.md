@@ -1,51 +1,51 @@
 # DWCM — отчёт о проверке
 
-Дата: **2026-12-15**. Версия: **1.5.1** (совместимость карт и адаптация миссий для 0.0.6).
+Дата: **2026-12-15**. Версия: **1.5.3** (исправление установки/сборки модов 0.0.5 + включены исправления миссий 1.5.2).
 
 ## Сборка
 
 ```text
 DummyWarContentManager.sln  Release — успешно, 0 предупреждений, 0 ошибок
-dist\DummyWarContentManager\DummyWarContentManager.exe — 1 070 873 байта (framework-dependent)
-dist\selfcontained-1.5.1\DummyWarContentManager\DummyWarContentManager.exe — 162 620 206 байт (self-contained)
-version.txt — 1.5.1; build-variant.txt — framework-dependent / self-contained
+dist\DummyWarContentManager\DummyWarContentManager.exe — 1 074 457 байт (framework-dependent)
+dist\selfcontained-1.5.3\DummyWarContentManager\DummyWarContentManager.exe — 162 623 790 байт (self-contained)
+version.txt — 1.5.3; build-variant.txt — framework-dependent / self-contained
 ```
 
 ## Автотесты
 
-`DWCM.SelfTest` (Release): **111 PASS / 0 FAIL, ALL TESTS PASSED**.
+`DWCM.SelfTest` (Release): **136 PASS / 0 FAIL, ALL TESTS PASSED**.
 
-Из них 34 теста миссий из 1.5.0 и 16 новых тестов карт/адаптации:
+- 127 прежних проверок (`.dwm`, профили, сборки 0.0.5, каталог, zip-slip, updater, миссии 1.5.0–1.5.2);
+- 9 новых проверок legacy-модов:
+  - плагин в реальной библиотечной раскладке `payload\TestPlugin.dll` + `payload\data\config.cfg` попадает в `BepInEx\plugins\Test_Plugin\`, а `payload\TestPlugin.cfg` — в `BepInEx\config\TestPlugin.cfg`;
+  - в сборке нет лишнего каталога `payload` и `mod.json`;
+  - старая/самодельная запись без `payload` продолжает собираться (fallback на `StoragePath`);
+  - настоящий путь `ArchiveInstaller.InstallLegacy` → `LegacyBuildService.Prepare` для overlay-архива: `BepInEx\plugins\RealLayout\RealLayout.dll` оказывается в корне сборки, `README` — в корне, `game\payload` отсутствует;
+  - тот же путь для плоского плагина: `BepInEx\plugins\ProbePlugin\ProbePlugin.dll`, `assets\data.bin` и `BepInEx\config\ProbePlugin.cfg` на месте, вложенного `payload` нет;
+  - Doorstop находит `DummyWar.Multiplayer.dll`, лежащий внутри overlay-мода в `payload\`, и копирует его в корень сборки.
 
-- `MissionMaps`: `SummerSteppe` — карта 0.0.6 («Fields of Sorrow»); `EasternBattle`, `DeadGround`, `CombatZone` — только 0.0.5 («Eastern Battle», «Dead Ground», «Ruined Town»); неизвестная карта не считается ни 0.0.6, ни 0.0.5;
-- миссия для `EasternBattle` по-прежнему распознаётся как миссия, но помечается «не для 0.0.6», в Summary показывается человекочитаемая карта;
-- `MissionFile.RemapMap`: меняется только `Map`, все остальные поля (записи, координаты, брифинг, статистика) совпадают с исходником (сравнение `JsonNode.DeepEquals`); пустая карта отклоняется;
-- установка без адаптации сохраняет `Map=EasternBattle`; установка с `adaptMissionsForModern=true` записывает миссию на `SummerSteppe` с тем же составом;
-- `AdaptMissionForModern`: переписывает установленный файл на месте, исходник с `EasternBattle` лежит в `backups\missions\...`, повторная адаптация — безопасный no-op;
-- остальные 61 тест (`.dwm`, профили, сборки 0.0.5, каталог, zip-slip, updater) — PASS.
+## Причина и исправление
 
-## Найденная причина: «Операция "Tamplier"» не появлялась в игре
+- `ArchiveInstaller` сохраняет 0.0.5-мод в `library\legacy\<id>\` с обёрткой `payload\`, а `StoragePath` указывает на родительский каталог.
+- `LegacyBuildService` раньше копировал из `mod.StoragePath`, поэтому:
+  - overlay-моды (`BepInEx/plugins/...` внутри архива, например LittleBird) попадали в `game\payload\BepInEx\plugins\...` и не загружались BepInEx (`0 plugins to load`);
+  - плоские DLL-плагины оказывались в `BepInEx\plugins\<Title>\payload\` и их `.cfg` не попадал в `BepInEx\config`.
+- В 1.5.3 добавлен `LegacyBuildService.ResolvePayloadRoot`: для legacy-плагинов и overlay используется `StoragePath\payload` (с fallback на `StoragePath`, если `payload` нет). По этому же корню ищется loader-DLL оверлея для Doorstop.
+- Self-тест раньше не ловил дефект, потому что создавал `InstalledMod.StoragePath` сразу на файлах мода, без `payload`. Теперь проверяются и реальная раскладка библиотеки, и путь через `ArchiveInstaller`.
 
-- Файл `Tamplier_.json` (175 931 байт) — миссия формата 0.0.5: `Map = EasternBattle`, 32 бойца, 2 машины, 126 объектов.
-- В DummyWar 0.0.6 в списке сцен (`data.unity3d`) только `SummerSteppe`; проверено экспериментом: копии той же миссии с `Map=SummerSteppe` появляются в Missions, а с `EasternBattle`, `DeadGround`, `CombatZone` — нет. Формат 0.0.5 (без полей Sky/Rules/PrimaryLook) игра принимает: `TEST-2` (обычный JSON с `Map=SummerSteppe`) отобразился и запустился.
-- Значит, Content Manager устанавливал файл правильно, но игра не показывает миссии для отсутствующих в ней карт.
+## Проверка без запуска игры
 
-## Исправление и проверка
-
-- Вкладка «Миссии» в Content Manager 1.5.1 для «Операция "Tamplier"» показала: `Eastern Battle · только 0.0.5`, предупреждение «В DummyWar 0.0.6 не появится: карта EasternBattle есть только в 0.0.5…» и кнопку **«Для 0.0.6»**.
-- Нажатие «Для 0.0.6» → подтверждение → `AdaptMissionForModern`: `Map` стал `SummerSteppe`, размер файла 137 461 байт, исходник 175 931 байт сохранён в `C:\Users\Egor\AppData\Local\DummyWarContentManager\backups\missions\20261215-183419\Операция _Tamplier_.json`; в списке строка стала `Fields of Sorrow`, предупреждение и кнопка исчезли.
-- DummyWar 0.0.6 запущен заново, главное меню → **Missions**: отображаются **«Операция "Tamplier"»** (`Fields of Sorrow · your own`, брифинг, Play) и **«Трёхглавый Орёл»**. Скриншот: `docs\missions-game-0.0.6-tamplier.png`.
-- Копия «Tamplier» с `Map=SummerSteppe` запущена кнопкой Play: загрузилась карта, идёт бой (ALPHA SQUAD 15, BRAVO SQUAD 11, таймер, цель «Destroy the enemy»). Расстановка и координаты при адаптации не менялись, поэтому на новой карте возможны неточности — это указано в предупреждении менеджера.
-
-## Ограничения
-
-- Официальный DummyWar Launcher (Smiling Snail Studios, Electron 1.0.2) миссии не устанавливает и не адаптирует: в его коде нет работы с миссиями. Это делает DummyWar Content Manager.
-- Адаптация меняет только карту; это не полноценный перенос геометрии/укрытий со старой карты на SummerSteppe.
-- Список карт 0.0.6 зашит в менеджер (`SummerSteppe`); если игра получит новые карты, потребуется обновление списка.
+- Настоящий `LittleBird-0.1.0-BepInEx.zip` установлен текущим кодом в изолированную временную библиотеку и подготовлен в сборку: `BepInEx\plugins\LittleBird\LittleBird.dll` на месте, `game\payload` отсутствует.
+- Существующая сборка «Моды 0.0.5» (`%LOCALAPPDATA%\DummyWarContentManager\builds\legacy\моды-0-0-5-c7ecc8\game`) переподготовлена исправленным менеджером 1.5.3:
+  - `BepInEx\plugins\LittleBird\LittleBird.dll` — 4 271 104 байта, SHA-256 совпадает с файлом в библиотеке CM;
+  - `game\payload` отсутствует, `DWCM_BUILD.json` содержит LittleBird, `Validate` — без замечаний;
+  - `doorstop_config.ini` включён, указывает на `BepInEx\core\BepInEx.Preloader.dll` и `dist\DummyWarContentManager\assets\MonoBcl`.
+- Игра не запускалась по условию задачи; поведение при старте в игре не перепроверялось. Исправление подтверждено кодом, автотестами и составом файлов сборки.
 
 ## Артефакты
 
-- `dist\DummyWarContentManager\DummyWarContentManager.exe` — framework-dependent
-- `dist\DummyWarContentManager-1.5.1.zip` — framework-dependent, с `assets`
-- `dist\DummyWarContentManager-1.5.1-selfcontained.zip` — self-contained, с `assets`
-- `dist\SHA256SUMS.txt` — контрольные суммы (обновляется при перепаковке)
+- `dist\DummyWarContentManager\DummyWarContentManager.exe` — framework-dependent, версия 1.5.3
+- `dist\DummyWarContentManager-1.5.3.zip` — framework-dependent, с `assets`
+- `dist\selfcontained-1.5.3\DummyWarContentManager\DummyWarContentManager.exe` — self-contained
+- `dist\DummyWarContentManager-1.5.3-selfcontained.zip` — self-contained, с `assets`
+- `dist\SHA256SUMS.txt` — SHA-256 архивов 1.5.3

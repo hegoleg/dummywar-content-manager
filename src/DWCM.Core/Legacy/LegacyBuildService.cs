@@ -559,19 +559,20 @@ public sealed class LegacyBuildService
                 continue;
             }
 
+            var payloadRoot = ResolvePayloadRoot(mod);
             switch (mod.Kind)
             {
                 case ContentKind.LegacyPlugin:
                 {
                     var title = string.IsNullOrWhiteSpace(mod.Title) ? mod.Id : mod.Title;
                     var pluginDir = Path.Combine(root, "BepInEx", "plugins", ModStore.SafeName(title));
-                    CopyDirectory(mod.StoragePath, pluginDir, result);
+                    CopyDirectory(payloadRoot, pluginDir, result);
 
                     // BepInEx reads *.cfg from BepInEx/config. A flat plugin ZIP often
                     // ships its default config beside the DLL; put a copy where the
                     // plugin will look for it.
                     var configDir = Path.Combine(root, "BepInEx", "config");
-                    foreach (var cfg in Directory.GetFiles(mod.StoragePath, "*.cfg", SearchOption.TopDirectoryOnly))
+                    foreach (var cfg in Directory.GetFiles(payloadRoot, "*.cfg", SearchOption.TopDirectoryOnly))
                     {
                         Directory.CreateDirectory(configDir);
                         CopyFile(cfg, Path.Combine(configDir, Path.GetFileName(cfg)), result);
@@ -580,16 +581,29 @@ public sealed class LegacyBuildService
                 }
 
                 case ContentKind.Overlay:
-                    CopyOverlay(mod, root, result);
+                    CopyOverlay(mod, payloadRoot, root, result);
                     break;
             }
         }
     }
 
-    private static void CopyOverlay(InstalledMod mod, string root, BuildResult result)
+    /// <summary>
+    /// ArchiveInstaller keeps legacy mod metadata (mod.json) and the extracted
+    /// archive under StoragePath\payload. Use that payload root when preparing
+    /// a build; fall back to StoragePath for hand-made/older imports without
+    /// the wrapper directory.
+    /// </summary>
+    private static string ResolvePayloadRoot(InstalledMod mod)
+    {
+        var storage = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mod.StoragePath));
+        var payload = Path.Combine(storage, "payload");
+        return Directory.Exists(payload) && !IsReparsePoint(payload) ? payload : storage;
+    }
+
+    private static void CopyOverlay(InstalledMod mod, string payloadRoot, string root, BuildResult result)
     {
         var buildRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        var sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mod.StoragePath));
+        var sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(payloadRoot));
         CopyOverlayDirectory(sourceRoot, buildRoot, buildRoot, mod, result);
     }
 
@@ -654,7 +668,7 @@ public sealed class LegacyBuildService
             try
             {
                 if (!Directory.Exists(mod.StoragePath)) continue;
-                var candidate = Path.Combine(mod.StoragePath, fileName);
+                var candidate = Path.Combine(ResolvePayloadRoot(mod), fileName);
                 if (File.Exists(candidate)) return candidate;
             }
             catch { }

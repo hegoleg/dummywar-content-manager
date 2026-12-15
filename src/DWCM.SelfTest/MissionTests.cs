@@ -256,6 +256,62 @@ public static class MissionTests
             report("Adapted mission still readable with full stats", adaptedNow.Soldiers == 1 && adaptedNow.Vehicles == 1 && adaptedNow.Objects == 1 && adaptedNow.Briefing.StartsWith("Краткий брифинг", StringComparison.Ordinal), adaptedNow.Summary);
             var secondAdapt = services.AdaptMissionForModern(services.Missions.All().First(m => m.Title == "Старая карта"));
             report("Re-adapting an already adapted mission is a harmless no-op", secondAdapt.Map == "SummerSteppe" && services.Missions.All().First(m => m.Title == "Старая карта").Map == "SummerSteppe", secondAdapt.Map);
+
+            // 21. Source-level player-start fix: DummyWar 0.0.6 starts in observer mode if Player is a vehicle passenger.
+            var insideJson = Sample.Replace("\"Primary\": \"ak105\", \"At\"", "\"Primary\": \"ak105\", \"Ride\": 2, \"Seat\": 0, \"At\"");
+            report("Fixture: Player entry is a passenger of the tank", insideJson.Contains("\"Ride\": 2, \"Seat\": 0", StringComparison.Ordinal) && insideJson.Contains("\"Name\": \"Sgt. Test\"", StringComparison.Ordinal), null);
+            var insideBytes = Utf8NoBom.GetBytes(insideJson);
+            var normOk = MissionFile.NormalizePlayerToFoot(insideBytes, out var normalizedBytes, out var normChanged, out var normError);
+            report("NormalizePlayerToFoot succeeds and reports the passenger", normOk && normChanged && normalizedBytes.Length > 0, normError);
+            report("Normalized mission still parses with same title/map/stats",
+                MissionFile.TryParse(normalizedBytes, "x", out var normMission, out var normParseError) && normMission != null &&
+                normMission.Title == "Тестовая миссия" && normMission.Map == "SummerSteppe" && normMission.Soldiers == 1 && normMission.Vehicles == 1 && normMission.Objects == 1,
+                normParseError + " / " + normMission?.Summary);
+            var beforeP = JsonNode.Parse(insideJson)!.AsObject();
+            var afterP = JsonNode.Parse(Encoding.UTF8.GetString(normalizedBytes))!.AsObject();
+            var pb = beforeP["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 1)!.AsObject();
+            var pa = afterP["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 1)!.AsObject();
+            report("Player Ride/Seat are cleared to -1 (on foot)", (int?)pa["Ride"] == -1 && (int?)pa["Seat"] == -1, "Ride=" + pa["Ride"] + " Seat=" + pa["Seat"]);
+            report("Player Id/Name/Team/Role/weapons/position unchanged", (int?)pa["Id"] == 1 && (string?)pa["Name"] == "Sgt. Test" && (int?)pa["Team"] == 1 && (int?)pa["Role"] == 9 && (string?)pa["Primary"] == "ak105" && JsonNode.DeepEquals(pa["At"], pb["At"]), pa.ToJsonString());
+            pb.Remove("Ride"); pb.Remove("Seat"); pa.Remove("Ride"); pa.Remove("Seat");
+            report("Only player Ride/Seat changed; vehicle, other entries, briefing, coords intact", JsonNode.DeepEquals(beforeP, afterP), null);
+            report("Tank entry keeps its other crew/vehicle data", (int?)afterP["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 2)!["Kind"] == 1 && (string?)afterP["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 2)!["Vehicle"] == "tank", null);
+            var footBytes = Utf8NoBom.GetBytes(Sample);
+            report("NormalizePlayerToFoot leaves an on-foot player's bytes untouched", MissionFile.NormalizePlayerToFoot(footBytes, out var sameBytes, out var sameChanged, out _) && !sameChanged && sameBytes.SequenceEqual(footBytes), null);
+            report("NormalizePlayerToFoot is idempotent", MissionFile.NormalizePlayerToFoot(normalizedBytes, out var againBytes, out var againChanged, out _) && !againChanged && againBytes.SequenceEqual(normalizedBytes), null);
+            var junkOk = MissionFile.NormalizePlayerToFoot(Utf8NoBom.GetBytes("{ broken"), out _, out _, out _);
+            report("NormalizePlayerToFoot rejects broken JSON gracefully", !junkOk, null);
+
+            // 22. Install pipeline fixes a passenger-player automatically.
+            var passengerTitle = "Пассажир БТР";
+            var passengerFile = Path.Combine(root, "passenger.json");
+            File.WriteAllText(passengerFile, SampleNamed(passengerTitle).Replace("\"Primary\": \"ak105\", \"At\"", "\"Primary\": \"ak105\", \"Ride\": 2, \"Seat\": 0, \"At\""), Utf8NoBom);
+            var instPassenger = services.InstallArchive(passengerFile, null, null);
+            var passengerOnDisk = Path.Combine(missionsDir, passengerTitle + ".json");
+            var diskPassenger = JsonNode.Parse(File.ReadAllText(passengerOnDisk, Encoding.UTF8))!.AsObject();
+            var diskPlayer = diskPassenger["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 1)!;
+            report("Installing a mission with a passenger Player puts him on foot on disk", instPassenger.Title == passengerTitle && File.Exists(passengerOnDisk) && (int?)diskPlayer["Ride"] == -1 && (int?)diskPlayer["Seat"] == -1 && (string?)diskPlayer["Name"] == "Sgt. Test", "Ride=" + diskPlayer["Ride"] + " Seat=" + diskPlayer["Seat"]);
+            report("Installed passenger mission keeps vehicle and stats", services.Missions.All().Any(m => m.Title == passengerTitle && m.Soldiers == 1 && m.Vehicles == 1 && m.Objects == 1), null);
+
+            // 23. Existing missions on disk are repaired at the source (store method and AppServices startup), with backup.
+            var manualTitle = "Ручной пассажир";
+            var manualPath = Path.Combine(missionsDir, manualTitle + ".json");
+            File.WriteAllBytes(manualPath, Utf8NoBom.GetBytes(SampleNamed(manualTitle).Replace("\"Primary\": \"ak105\", \"At\"", "\"Primary\": \"ak105\", \"Ride\": 2, \"Seat\": 0, \"At\"")));
+            var repairedTitles = services.RepairMissionPlayers();
+            var manualAfter = JsonNode.Parse(File.ReadAllText(manualPath, Encoding.UTF8))!.AsObject()["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 1)!;
+            report("RepairMissionPlayers finds and repairs an already installed passenger mission", repairedTitles.Contains(manualTitle) && (int?)manualAfter["Ride"] == -1 && (int?)manualAfter["Seat"] == -1, string.Join(",", repairedTitles));
+            var manualBackup = Directory.GetFiles(Path.Combine(paths.BackupsDir, "missions"), manualTitle + ".json", SearchOption.AllDirectories).FirstOrDefault();
+            var backupNode = manualBackup != null ? JsonNode.Parse(File.ReadAllText(manualBackup, Encoding.UTF8))!.AsObject() : null;
+            report("Repair keeps original passenger mission in backups", backupNode != null && (int?)backupNode["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 1)!["Ride"] == 2, manualBackup);
+            var secondRepair = services.RepairMissionPlayers();
+            report("Second repair is a no-op", secondRepair.Count == 0, string.Join(",", secondRepair));
+
+            var autoTitle = "Автостарт пассажира";
+            var autoPath = Path.Combine(missionsDir, autoTitle + ".json");
+            File.WriteAllBytes(autoPath, Utf8NoBom.GetBytes(SampleNamed(autoTitle).Replace("\"Primary\": \"ak105\", \"At\"", "\"Primary\": \"ak105\", \"Ride\": 2, \"Seat\": 0, \"At\"")));
+            var services2 = new AppServices(paths);
+            var autoAfter = JsonNode.Parse(File.ReadAllText(autoPath, Encoding.UTF8))!.AsObject()["Entries"]!.AsArray().First(e => (int?)e!["Id"] == 1)!;
+            report("AppServices startup repairs existing passenger missions at the source", (int?)autoAfter["Ride"] == -1 && (int?)autoAfter["Seat"] == -1 && services2.Missions.All().Any(m => m.Title == autoTitle), "Ride=" + autoAfter["Ride"] + " Seat=" + autoAfter["Seat"]);
         }
         finally
         {
