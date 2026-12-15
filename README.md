@@ -16,7 +16,8 @@ Supports both game branches:
 ## Features
 
 - **Drag & drop** any ZIP, `.dwm`, mission `.json`, or folder. Automatic detection of `.dwm`, BepInEx plugins, game overlays, and genuine DummyWar missions.
-- **DummyWar missions** — drop a mission `.json` (or a ZIP with missions): DWCM validates it, shows title, map and unit counts, and installs it into `Documents\DummyWar\Missions`, where DummyWar 0.0.6 and 0.0.5 read custom missions. The **Missions** tab lists installed missions and lets you add, open the folder, and delete them. The official DummyWar Launcher does not install missions — use Content Manager for that.
+- **DummyWar missions** — drop a mission `.json` (or a ZIP with missions): DWCM validates it, shows title, map and unit counts, and installs it into `Documents\DummyWar\Missions`. The **Missions** tab lists installed missions and lets you add, open the folder, and delete them. The official DummyWar Launcher does not install missions — use Content Manager for that.
+- **Map compatibility with 0.0.6** — DummyWar 0.0.6 lists only missions for its map `SummerSteppe` ("Fields of Sorrow"). Missions for old 0.0.5 maps (`EasternBattle`, `DeadGround`, `CombatZone`) are installed but flagged as 0.0.5-only and never appear in the 0.0.6 Missions menu. DWCM warns at install time and offers to adapt the mission to SummerSteppe; for installed missions the **"Для 0.0.6"** button does the same in place (only `Map` changes — placement, coordinates and briefing stay untouched; the old file is backed up). Without adaptation such a mission stays installed for DummyWar 0.0.5, where its map exists.
 - **`.dwm` validation** — `manifest.json`, `checksums.json`, per-file SHA-256, package digest.
 - **0.0.6 profiles** — reads/writes the game's own profile format and active profile.
 - **0.0.5 builds** — isolated game folder per build; the base game is not modified (`DummyWar_Data` / `MonoBleedingEdge` junctions, hardlinks for large files).
@@ -32,8 +33,8 @@ Supports both game branches:
 
 See the latest **Releases** page.
 
-- `DummyWarContentManager-1.5.0.zip` — small build; requires **.NET 8 Desktop Runtime**.
-- `DummyWarContentManager-1.5.0-selfcontained.zip` — no .NET installation required.
+- `DummyWarContentManager-1.5.1.zip` — small build; requires **.NET 8 Desktop Runtime**.
+- `DummyWarContentManager-1.5.1-selfcontained.zip` — no .NET installation required.
 
 **Keep the `assets` folder next to the exe.** It contains the full Mono BCL needed by BepInEx on DummyWar 0.0.5 (the game ships a stripped `mscorlib`) and the DWMP shim.
 
@@ -49,6 +50,7 @@ See the latest **Releases** page.
 - Open **Missions** → **Add mission (.json / .zip)**, or simply drop the mission file onto the manager window.
 - DWCM validates it and copies it to `Documents\DummyWar\Missions\<title>.json`. Neither 0.0.5 nor BepInEx is required for missions.
 - Start the game → **Missions** tab in the main menu → pick the mission → **Play**. Verified on DummyWar 0.0.6.
+- **Mission map.** DummyWar 0.0.6 ships only the `SummerSteppe` map ("Fields of Sorrow") and hides missions for other maps in its Missions menu. DWCM detects this from the `Map` field: at install time it warns and offers to **adapt the mission for 0.0.6** (replace the map with SummerSteppe while keeping placement, coordinates and briefing). For already installed missions with a foreign map the row shows a warning and the **"Для 0.0.6"** button adapts the file in place, backing up the original under `backups\missions\`. Without adaptation the mission stays installed for DummyWar 0.0.5 if its map exists there.
 - Reinstalling a mission with the same title replaces the file (the old one is kept under `%LOCALAPPDATA%\DummyWarContentManager\backups\missions\`). Use **Delete** on the Missions tab to remove one.
 
 ### 0.0.6

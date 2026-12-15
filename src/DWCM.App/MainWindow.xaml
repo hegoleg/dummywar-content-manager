@@ -180,13 +180,13 @@
                             <Button Content="Обновить" Click="RefreshMissions_Click" Margin="0,0,8,0"/>
                             <Button Content="Папка миссий" Click="OpenMissionsFolder_Click"/>
                         </StackPanel>
-                        <TextBlock Text="Пользовательские миссии DummyWar · работают в 0.0.6 и 0.0.5" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="Пользовательские миссии DummyWar · 0.0.6: карта SummerSteppe (Fields of Sorrow)" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
                     </DockPanel>
 
                     <Border Grid.Row="1" Style="{StaticResource CardBorder}" Padding="12" Margin="0,0,0,12" Background="#151922">
                         <StackPanel>
                             <TextBlock x:Name="MissionsSummary" Text="Миссий: 0" FontWeight="SemiBold"/>
-                            <TextBlock Text="Перетащите .json или ZIP с миссией в окно либо нажмите «Добавить миссию». Файлы копируются в Документы\DummyWar\Missions и появляются в списке миссий игры."
+                            <TextBlock Text="Перетащите .json или ZIP с миссией в окно либо нажмите «Добавить миссию». Файлы копируются в Документы\DummyWar\Missions. DummyWar 0.0.6 показывает миссии только для своей карты SummerSteppe (Fields of Sorrow); миссии для старых карт 0.0.5 можно адаптировать кнопкой «Для 0.0.6»."
                                        Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
@@ -205,16 +205,19 @@
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold"/>
                                                     <Border Style="{StaticResource Pill}" Margin="10,0,0,0">
-                                                        <TextBlock Text="{Binding Map}" FontSize="10" Foreground="{StaticResource Accent}"/>
+                                                        <TextBlock Text="{Binding MapLabel}" FontSize="10" Foreground="{StaticResource Accent}"/>
                                                     </Border>
                                                     <Border Style="{StaticResource Pill}" Margin="6,0,0,0">
                                                         <TextBlock Text="{Binding CountsText}" FontSize="10" Foreground="{StaticResource Muted}"/>
                                                     </Border>
                                                 </StackPanel>
+                                                <TextBlock Text="{Binding CompatibilityWarning}" Visibility="{Binding WarningVisibility}" Foreground="#F0B35A" FontSize="11" FontWeight="SemiBold" Margin="0,5,0,0" TextWrapping="Wrap"/>
                                                 <TextBlock Text="{Binding BriefingPreview}" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
                                                 <TextBlock Text="{Binding PathText}" Foreground="#5F6878" FontSize="10" Margin="0,3,0,0"/>
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                <Button Content="Для 0.0.6" Style="{StaticResource AccentButton}" Click="AdaptMission_Click" Margin="0,0,6,0" Tag="{Binding}"
+                                                        Visibility="{Binding AdaptVisibility}" ToolTip="Перенести миссию на карту SummerSteppe (Fields of Sorrow) для DummyWar 0.0.6. Расстановка и координаты сохраняются, старый файл — в резервной копии."/>
                                                 <Button Content="Папка" Click="OpenMissionFolder_Click" Margin="0,0,6,0" Tag="{Binding}"/>
                                                 <Button Content="Удалить" Style="{StaticResource DangerButton}" Click="RemoveMission_Click" Tag="{Binding}"/>
                                             </StackPanel>

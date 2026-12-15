@@ -1,75 +1,51 @@
 # DWCM — отчёт о проверке
 
-Дата: **2026-12-15**. Версия: **1.5.0** (поддержка миссий).
+Дата: **2026-12-15**. Версия: **1.5.1** (совместимость карт и адаптация миссий для 0.0.6).
 
 ## Сборка
 
 ```text
 DummyWarContentManager.sln  Release — успешно, 0 предупреждений, 0 ошибок
-dist\DummyWarContentManager\DummyWarContentManager.exe — 1 058 585 байт (framework-dependent)
-dist\selfcontained-1.5.0\DummyWarContentManager\DummyWarContentManager.exe — 162 607 918 байт (self-contained)
-version.txt — 1.5.0; build-variant.txt — framework-dependent / self-contained
+dist\DummyWarContentManager\DummyWarContentManager.exe — 1 070 873 байта (framework-dependent)
+dist\selfcontained-1.5.1\DummyWarContentManager\DummyWarContentManager.exe — 162 620 206 байт (self-contained)
+version.txt — 1.5.1; build-variant.txt — framework-dependent / self-contained
 ```
 
 ## Автотесты
 
-`DWCM.SelfTest` (Release): **95 PASS / 0 FAIL, ALL TESTS PASSED**.
+`DWCM.SelfTest` (Release): **111 PASS / 0 FAIL, ALL TESTS PASSED**.
 
-Из них 34 новых теста миссий (`MissionTests`):
+Из них 34 теста миссий из 1.5.0 и 16 новых тестов карт/адаптации:
 
-- распознавание настоящего формата миссии: `Map`, `Name`, `Entries`, брифинг, подсчёт бойцов (Kind 0), техники (Kind 1) и объектов (Kind 2);
-- `.json` без `Name` получает имя файла; UTF-8 с BOM читается; переименованный файл (не `.json`) определяется по содержимому;
-- обычный JSON (`mod.json`), повреждённый JSON и JSON с чужими полями вместо записей отклоняются с понятной причиной, без падения;
-- ZIP с миссией во вложенной папке, ZIP с двумя миссиями и лишним JSON (лишний пропускается), ZIP только с чужим JSON — не миссия;
-- ZIP с путём `../evil.json` отклоняется (zip-slip), запись идёт только в папку миссий;
-- установка `.json` через `AppServices.InstallArchive` без сборки 0.0.5: файл `<название>.json` в папке миссий, список и статистика читаются;
-- повторная установка того же названия не создаёт дубликат, старый файл уходит в `backups\missions\...`, содержимое обновляется;
-- установка всех миссий из ZIP, не-миссии из него не копируются;
-- `RemoveMission` удаляет файл, не трогает остальные, отказывает файлам вне папки миссий и путям с `..`;
-- опасное название миссии с `/`, `..`, `:` не выводит файл за пределы папки миссий.
+- `MissionMaps`: `SummerSteppe` — карта 0.0.6 («Fields of Sorrow»); `EasternBattle`, `DeadGround`, `CombatZone` — только 0.0.5 («Eastern Battle», «Dead Ground», «Ruined Town»); неизвестная карта не считается ни 0.0.6, ни 0.0.5;
+- миссия для `EasternBattle` по-прежнему распознаётся как миссия, но помечается «не для 0.0.6», в Summary показывается человекочитаемая карта;
+- `MissionFile.RemapMap`: меняется только `Map`, все остальные поля (записи, координаты, брифинг, статистика) совпадают с исходником (сравнение `JsonNode.DeepEquals`); пустая карта отклоняется;
+- установка без адаптации сохраняет `Map=EasternBattle`; установка с `adaptMissionsForModern=true` записывает миссию на `SummerSteppe` с тем же составом;
+- `AdaptMissionForModern`: переписывает установленный файл на месте, исходник с `EasternBattle` лежит в `backups\missions\...`, повторная адаптация — безопасный no-op;
+- остальные 61 тест (`.dwm`, профили, сборки 0.0.5, каталог, zip-slip, updater) — PASS.
 
-Остальные 61 тест (`.dwm`, профили, сборки 0.0.5, каталог, zip-slip, updater) продолжают проходить — все PASS.
+## Найденная причина: «Операция "Tamplier"» не появлялась в игре
 
-## Настоящий файл миссии
+- Файл `Tamplier_.json` (175 931 байт) — миссия формата 0.0.5: `Map = EasternBattle`, 32 бойца, 2 машины, 126 объектов.
+- В DummyWar 0.0.6 в списке сцен (`data.unity3d`) только `SummerSteppe`; проверено экспериментом: копии той же миссии с `Map=SummerSteppe` появляются в Missions, а с `EasternBattle`, `DeadGround`, `CombatZone` — нет. Формат 0.0.5 (без полей Sky/Rules/PrimaryLook) игра принимает: `TEST-2` (обычный JSON с `Map=SummerSteppe`) отобразился и запустился.
+- Значит, Content Manager устанавливал файл правильно, но игра не показывает миссии для отсутствующих в ней карт.
 
-`2f90deaa87762289.json` (240 757 байт) из `Downloads`:
+## Исправление и проверка
 
-```text
-Kind: Миссия
-Title: Трёхглавый Орёл
-Game: 0.0.6 / 0.0.5
-Reason: Карта SummerSteppe · бойцов: 116 · техники: 13 · объектов: 7.
-Missions: 1
-  «Трёхглавый Орёл» map=SummerSteppe soldiers=116 vehicles=13 objects=7
-```
-
-Установлен в `C:\Users\Egor\Documents\DummyWar\Missions\Трёхглавый Орёл.json`
-(240 757 байт, байты исходника).
-
-## UI (Content Manager, сборка из `bin\Release`)
-
-Проверено через UI Automation и снимки окна:
-
-- в боковом меню появилась вкладка **«Миссии»**; заголовок «Миссии», подзаголовок с путём `Документы\DummyWar\Missions`;
-- вкладка показывает установленную миссию: название, карту `SummerSteppe`, «бойцов: 116 · техники: 13 · объектов: 7», начало брифинга, полный путь, кнопки «Папка» и «Удалить»;
-- **«Добавить миссию (.json / .zip)»** открывает диалог с фильтром миссий; выбор копии миссии с названием «Проверка UI — Орёл» показал диалог подтверждения «Установка миссии» (куда, карта, состав) → после «Да» файл `Проверка UI — Орёл.json` (185 771 байт) появился в папке, список показал «Миссий: 2»;
-- **«Удалить»** у этой строки: подтверждение «Удаление миссии» → файл удалён, список снова «Миссий: 1», в статусе «Удалена миссия «Проверка UI — Орёл»»;
-- лог `dwcm.log`: ошибка 1.4.0 `InvalidDataException: это не ZIP-архив` на `.json` больше не возникает — вместо неё `Установлена миссия «...» → ...`.
-
-## Проверка в игре DummyWar 0.0.6
-
-- `DummyWar.exe` (0.0.6) запущен, главное меню → вкладка **Missions**;
-- в списке отображается **«Трёхглавый Орёл»**, подпись `Fields of Sorrow · your own`, начало брифинга и кнопка **Play**;
-- скриншот: `docs\missions-game-0.0.6.png`.
+- Вкладка «Миссии» в Content Manager 1.5.1 для «Операция "Tamplier"» показала: `Eastern Battle · только 0.0.5`, предупреждение «В DummyWar 0.0.6 не появится: карта EasternBattle есть только в 0.0.5…» и кнопку **«Для 0.0.6»**.
+- Нажатие «Для 0.0.6» → подтверждение → `AdaptMissionForModern`: `Map` стал `SummerSteppe`, размер файла 137 461 байт, исходник 175 931 байт сохранён в `C:\Users\Egor\AppData\Local\DummyWarContentManager\backups\missions\20261215-183419\Операция _Tamplier_.json`; в списке строка стала `Fields of Sorrow`, предупреждение и кнопка исчезли.
+- DummyWar 0.0.6 запущен заново, главное меню → **Missions**: отображаются **«Операция "Tamplier"»** (`Fields of Sorrow · your own`, брифинг, Play) и **«Трёхглавый Орёл»**. Скриншот: `docs\missions-game-0.0.6-tamplier.png`.
+- Копия «Tamplier» с `Map=SummerSteppe` запущена кнопкой Play: загрузилась карта, идёт бой (ALPHA SQUAD 15, BRAVO SQUAD 11, таймер, цель «Destroy the enemy»). Расстановка и координаты при адаптации не менялись, поэтому на новой карте возможны неточности — это указано в предупреждении менеджера.
 
 ## Ограничения
 
-- Официальный DummyWar Launcher (Smiling Snail Studios, Electron 1.0.2) миссии не устанавливает: в его коде нет работы с миссиями, есть только игра/обновления и мастерская `.dwm`. Миссии ставит DummyWar Content Manager.
-- Формат миссии — JSON редактора DummyWar; произвольные JSON отклоняются.
+- Официальный DummyWar Launcher (Smiling Snail Studios, Electron 1.0.2) миссии не устанавливает и не адаптирует: в его коде нет работы с миссиями. Это делает DummyWar Content Manager.
+- Адаптация меняет только карту; это не полноценный перенос геометрии/укрытий со старой карты на SummerSteppe.
+- Список карт 0.0.6 зашит в менеджер (`SummerSteppe`); если игра получит новые карты, потребуется обновление списка.
 
 ## Артефакты
 
 - `dist\DummyWarContentManager\DummyWarContentManager.exe` — framework-dependent
-- `dist\DummyWarContentManager-1.5.0.zip` — framework-dependent, с `assets`
-- `dist\DummyWarContentManager-1.5.0-selfcontained.zip` — self-contained, с `assets`
+- `dist\DummyWarContentManager-1.5.1.zip` — framework-dependent, с `assets`
+- `dist\DummyWarContentManager-1.5.1-selfcontained.zip` — self-contained, с `assets`
 - `dist\SHA256SUMS.txt` — контрольные суммы (обновляется при перепаковке)

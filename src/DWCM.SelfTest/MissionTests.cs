@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Nodes;
 using DWCM.Core;
 
 namespace DWCM.SelfTest;
@@ -194,6 +195,67 @@ public static class MissionTests
                 string.Join(";", services.Missions.All().Select(m => m.FileName)) + " existsOutside=" + File.Exists(evilOutside));
             var names = services.Missions.All().Select(m => m.FileName).ToList();
             report("Installed mission file name is a plain file in missions dir", names.All(n => !n.Contains('/') && !n.Contains('\\') && !n.Contains(':')), string.Join(";", names));
+
+            // 17. Map compatibility: DummyWar 0.0.6 has only SummerSteppe ("Fields of Sorrow").
+            report("Map info: SummerSteppe is the 0.0.6 map (Fields of Sorrow)",
+                MissionMaps.IsModernCompatible("SummerSteppe") && !MissionMaps.IsLegacyOnly("SummerSteppe") && MissionMaps.DisplayName("SummerSteppe") == "Fields of Sorrow",
+                MissionMaps.Describe("SummerSteppe"));
+            report("Map info: EasternBattle/DeadGround/CombatZone are 0.0.5-only",
+                !MissionMaps.IsModernCompatible("EasternBattle") && MissionMaps.IsLegacyOnly("EasternBattle") &&
+                !MissionMaps.IsModernCompatible("DeadGround") && MissionMaps.IsLegacyOnly("DeadGround") &&
+                !MissionMaps.IsModernCompatible("CombatZone") && MissionMaps.IsLegacyOnly("CombatZone"),
+                MissionMaps.Describe("EasternBattle") + " / " + MissionMaps.Describe("DeadGround") + " / " + MissionMaps.Describe("CombatZone"));
+            report("Map info: unknown map is neither 0.0.6 nor 0.0.5", !MissionMaps.IsModernCompatible("SomeModMap") && !MissionMaps.IsLegacyOnly("SomeModMap") && !MissionMaps.IsKnown("SomeModMap"), MissionMaps.Describe("SomeModMap"));
+
+            var legacyJson = Sample.Replace("\"Map\": \"SummerSteppe\"", "\"Map\": \"EasternBattle\"").Replace("Тестовая миссия", "Старая карта");
+            var legacy = Path.Combine(root, "legacy_eastern.json");
+            File.WriteAllText(legacy, legacyJson, Utf8NoBom);
+            var iLegacy = inspector.Inspect(legacy);
+            report("Legacy-map mission still classified as mission", iLegacy.Kind == ContentKind.Mission && iLegacy.Missions.Count == 1 && iLegacy.Missions[0].Map == "EasternBattle", iLegacy.Kind + " / " + iLegacy.Reason);
+            report("Legacy-map mission flagged as not for 0.0.6", iLegacy.Missions.Count == 1 && !MissionMaps.IsModernCompatible(iLegacy.Missions[0].Map) && iLegacy.Reason.Contains("0.0.6", StringComparison.Ordinal), iLegacy.Reason);
+            report("Mission summary shows human map name", iLegacy.Missions.Count == 1 && iLegacy.Missions[0].Summary.Contains("Eastern Battle", StringComparison.Ordinal), iLegacy.Missions.FirstOrDefault()?.Summary);
+
+            // 18. RemapMap changes only Map, every other field stays intact.
+            var legacyBytes = Utf8NoBom.GetBytes(legacyJson);
+            var remapOk = MissionFile.RemapMap(legacyBytes, MissionMaps.ModernMap, out var remappedBytes, out var remapError);
+            report("RemapMap succeeds", remapOk && remappedBytes.Length > 0, remapError);
+            MissionFile.TryParse(remappedBytes, "x", out var remappedMission, out var remappedParseError);
+            report("Remapped mission is a SummerSteppe mission with same title and stats",
+                remappedMission != null && remappedMission.Map == "SummerSteppe" && remappedMission.Title == "Старая карта" &&
+                remappedMission.Soldiers == 1 && remappedMission.Vehicles == 1 && remappedMission.Objects == 1 &&
+                remappedMission.Briefing.StartsWith("Краткий брифинг", StringComparison.Ordinal),
+                remappedParseError + " / " + remappedMission?.Summary);
+            var beforeNode = JsonNode.Parse(legacyJson)!.AsObject();
+            var afterNode = JsonNode.Parse(Encoding.UTF8.GetString(remappedBytes))!.AsObject();
+            beforeNode.Remove("Map");
+            afterNode.Remove("Map");
+            report("RemapMap keeps all other fields byte-for-value (entries, coords, briefing)", JsonNode.DeepEquals(beforeNode, afterNode), null);
+            report("RemapMap refuses empty map", !MissionFile.RemapMap(legacyBytes, "  ", out _, out _), null);
+
+            // 19. Install as-is keeps the legacy map; install with adapt writes SummerSteppe.
+            services.InstallArchive(legacy, null, null);
+            report("Legacy-map mission installed as-is without adapt", services.Missions.All().Any(m => m.Title == "Старая карта" && m.Map == "EasternBattle"), null);
+            services.RemoveMission(services.Missions.All().First(m => m.Title == "Старая карта"));
+            services.InstallArchive(legacy, null, null, null, "local", adaptMissionsForModern: true);
+            var adaptedEntry = services.Missions.All().FirstOrDefault(m => m.Title == "Старая карта");
+            report("Install with adaptMissionsForModern stores mission on SummerSteppe", adaptedEntry != null && adaptedEntry.Map == "SummerSteppe" && adaptedEntry.Soldiers == 1 && adaptedEntry.Vehicles == 1 && adaptedEntry.Objects == 1, adaptedEntry?.Map);
+            services.RemoveMission(adaptedEntry!);
+
+            // 20. AdaptMissionForModern rewrites an installed mission in place and backs up the old file.
+            services.InstallArchive(legacy, null, null);
+            var legacyEntry = services.Missions.All().First(m => m.Title == "Старая карта");
+            var adaptedNow = services.AdaptMissionForModern(legacyEntry);
+            report("AdaptMissionForModern remaps installed file in place",
+                adaptedNow.Map == "SummerSteppe" && adaptedNow.Title == "Старая карта" &&
+                services.Missions.All().First(m => m.Title == "Старая карта").Map == "SummerSteppe",
+                adaptedNow.Map + " / " + adaptedNow.Title);
+            var backupsRoot20 = Path.Combine(paths.BackupsDir, "missions");
+            var backupFile = Directory.Exists(backupsRoot20) ? Directory.GetFiles(backupsRoot20, "Старая карта.json", SearchOption.AllDirectories).FirstOrDefault() : null;
+            var backupMission = backupFile != null ? MissionFile.FromDisk(backupFile, out _) : null;
+            report("AdaptMissionForModern backs up the original EasternBattle file", backupMission != null && backupMission.Map == "EasternBattle", backupFile);
+            report("Adapted mission still readable with full stats", adaptedNow.Soldiers == 1 && adaptedNow.Vehicles == 1 && adaptedNow.Objects == 1 && adaptedNow.Briefing.StartsWith("Краткий брифинг", StringComparison.Ordinal), adaptedNow.Summary);
+            var secondAdapt = services.AdaptMissionForModern(services.Missions.All().First(m => m.Title == "Старая карта"));
+            report("Re-adapting an already adapted mission is a harmless no-op", secondAdapt.Map == "SummerSteppe" && services.Missions.All().First(m => m.Title == "Старая карта").Map == "SummerSteppe", secondAdapt.Map);
         }
         finally
         {

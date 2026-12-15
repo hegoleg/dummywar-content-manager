@@ -737,6 +737,33 @@ public partial class MainWindow : Window
         catch (Exception ex) { ShowError(ex); }
     }
 
+    private void AdaptMission_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MissionRow row) return;
+        var mission = row.Mission;
+        if (MissionMaps.IsModernCompatible(mission.Map))
+        {
+            SetStatus("Миссия «" + mission.Title + "» уже для карты " + MissionMaps.ModernMapDisplay + " — она видна в DummyWar 0.0.6.");
+            return;
+        }
+        var confirmation =
+            $"Адаптировать миссию «{mission.Title}» для DummyWar 0.0.6?\n\n" +
+            $"Сейчас: карта {MissionMaps.Describe(mission.Map)} — в 0.0.6 миссия не отображается.\n" +
+            $"Станет: карта {MissionMaps.ModernMapDisplay} ({MissionMaps.ModernMap}).\n\n" +
+            "Меняется только привязка к карте: расстановка, координаты, состав и брифинг остаются прежними, поэтому на новой карте возможны неточности. " +
+            "Старый файл сохранится в резервной копии.\n\nАдаптировать?";
+        if (MessageBox.Show(confirmation, "Адаптация миссии для DummyWar 0.0.6", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try
+        {
+            SetBusy(true, "Адаптация миссии «" + mission.Title + "»…");
+            var adapted = _s.AdaptMissionForModern(mission);
+            LoadMissions();
+            SetStatus("Миссия «" + adapted.Title + "» адаптирована для DummyWar 0.0.6: карта " + MissionMaps.DisplayName(adapted.Map) + " (" + adapted.Map + "). Запустите игру или откройте вкладку Missions.");
+        }
+        catch (Exception ex) { ShowError(ex); }
+        finally { SetBusy(false, ""); }
+    }
+
     private void RemoveMission_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not MissionRow row) return;
@@ -1101,32 +1128,77 @@ public partial class MainWindow : Window
                 if (inspection.Kind == ContentKind.Unknown)
                     throw new InvalidDataException(inspection.Reason);
                 var isMission = inspection.Kind == ContentKind.Mission;
+                var adaptForModern = false;
+                var incompatibleMaps = new List<string>();
                 var target = inspection.Kind switch
                 {
                     ContentKind.ModernPackage => "DummyWar 0.0.6 → Mods\\Packages",
-                    ContentKind.Mission => "Документы → DummyWar\\Missions (игра увидит миссию в своём списке)",
+                    ContentKind.Mission => "Документы → DummyWar\\Missions",
                     _ => "DummyWar 0.0.5 → библиотека / сборка"
                 };
                 var heading = string.IsNullOrWhiteSpace(inspection.SuggestedVersion)
                     ? inspection.SuggestedTitle
                     : inspection.SuggestedTitle + " " + inspection.SuggestedVersion;
-                var text = $"{(isMission ? "Найдена" : "Найден")}: {inspection.KindText}\n{heading}\n\nКуда: {target}\n\n{inspection.Reason}\n\nУстановить?";
                 SetBusy(false, "");
-                if (MessageBox.Show(text, isMission ? "Установка миссии" : "Установка мода", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                if (isMission)
                 {
-                    ArchiveInspector.Cleanup(inspection);
-                    continue;
+                    incompatibleMaps = inspection.Missions
+                        .Where(m => !MissionMaps.IsModernCompatible(m.Map))
+                        .Select(m => m.Map).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    if (incompatibleMaps.Count > 0)
+                    {
+                        var mapsText = string.Join(", ", incompatibleMaps.Select(m => MissionMaps.Describe(m)));
+                        var warning =
+                            $"Найдена: Миссия DummyWar\n{heading}\n\n" +
+                            $"Карта миссии: {mapsText}.\n\n" +
+                            "В DummyWar 0.0.6 этой карты нет — в игре доступна только SummerSteppe («Fields of Sorrow»). " +
+                            "DummyWar 0.0.6 не показывает миссии для отсутствующих карт, поэтому в её списке Missions миссия не появится.\n\n" +
+                            "Да — адаптировать для 0.0.6: заменить карту на SummerSteppe. Расстановка, координаты и брифинг сохранятся (на другой карте возможны неточности).\n" +
+                            "Нет — установить как есть: миссия останется для DummyWar 0.0.5.\n" +
+                            "Отмена — не устанавливать.";
+                        var answer = MessageBox.Show(warning, "Установка миссии — карта отсутствует в 0.0.6", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+                        if (answer == MessageBoxResult.Cancel)
+                        {
+                            ArchiveInspector.Cleanup(inspection);
+                            continue;
+                        }
+                        adaptForModern = answer == MessageBoxResult.Yes;
+                    }
+                    else
+                    {
+                        var text = $"Найдена: Миссия DummyWar\n{heading}\n\nКуда: {target}\n\n{inspection.Reason}\n\nУстановить?";
+                        if (MessageBox.Show(text, "Установка миссии", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                        {
+                            ArchiveInspector.Cleanup(inspection);
+                            continue;
+                        }
+                    }
+                }
+                else
+                {
+                    var text = $"Найден: {inspection.KindText}\n{heading}\n\nКуда: {target}\n\n{inspection.Reason}\n\nУстановить?";
+                    if (MessageBox.Show(text, "Установка мода", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    {
+                        ArchiveInspector.Cleanup(inspection);
+                        continue;
+                    }
                 }
                 // InstallArchive inspects the source again; do not keep the probe copy.
                 ArchiveInspector.Cleanup(inspection);
                 var build = _currentBuild?.Build;
                 var profile = ModernProfileCombo.SelectedItem as string;
+                var adapt = adaptForModern;
                 SetBusy(true, (isMission ? "Установка миссии " : "Установка ") + inspection.SuggestedTitle + "…");
                 var mod = await Task.Run(() => _s.InstallArchive(source, build, profile,
-                    new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s))))));
+                    new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s)))), "local", adapt));
                 if (isMission)
                 {
-                    SetStatus("Миссия установлена: «" + mod.Title + "» → " + _s.Paths.MissionsDir + ". Запустите игру и выберите её в списке миссий.");
+                    if (adapt && incompatibleMaps.Count > 0)
+                        SetStatus("Миссия установлена и адаптирована для DummyWar 0.0.6: «" + mod.Title + "» → карта SummerSteppe (Fields of Sorrow). Запустите игру и выберите её в списке миссий.");
+                    else if (incompatibleMaps.Count > 0)
+                        SetStatus("Миссия установлена, но в DummyWar 0.0.6 не появится: карта " + string.Join(", ", incompatibleMaps) + " есть только в 0.0.5. Нажмите «Для 0.0.6» на вкладке «Миссии», чтобы адаптировать её.");
+                    else
+                        SetStatus("Миссия установлена: «" + mod.Title + "» → " + _s.Paths.MissionsDir + ". Запустите игру и выберите её в списке миссий.");
                     LoadMissions();
                     if (NavMissions.IsChecked != true) NavMissions.IsChecked = true;
                 }

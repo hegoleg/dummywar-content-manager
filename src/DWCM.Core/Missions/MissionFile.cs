@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace DWCM.Core;
 
@@ -32,7 +34,7 @@ public sealed class MissionInfo
 
     public string FileName => string.IsNullOrEmpty(FilePath) ? "" : Path.GetFileName(FilePath);
     public string OfficerCountText => $"бойцов: {Soldiers} · техники: {Vehicles} · объектов: {Objects}";
-    public string Summary => $"Карта {Map} · бойцов: {Soldiers} · техники: {Vehicles} · объектов: {Objects}";
+    public string Summary => $"Карта {MissionMaps.Describe(Map)} · бойцов: {Soldiers} · техники: {Vehicles} · объектов: {Objects}";
     public override string ToString() => Title;
 }
 
@@ -187,6 +189,37 @@ public static class MissionFile
             return i < read && head[i] == (byte)'{';
         }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Returns a copy of the mission JSON with only the top-level "Map" replaced. All other
+    /// fields (entries, coordinates, briefing, orders) stay untouched. Used to adapt a mission
+    /// written for an old 0.0.5 map to the SummerSteppe map that DummyWar 0.0.6 actually has.
+    /// </summary>
+    public static bool RemapMap(byte[] bytes, string mapKey, out byte[] remapped, out string error)
+    {
+        remapped = Array.Empty<byte>();
+        error = "";
+        var key = (mapKey ?? "").Trim();
+        if (key.Length == 0) { error = "не указана новая карта"; return false; }
+        if (bytes == null || bytes.Length == 0) { error = "пустой файл"; return false; }
+        if (bytes.Length > MaxBytes) { error = "файл слишком большой для миссии"; return false; }
+        string text;
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            text = reader.ReadToEnd();
+        }
+        catch (Exception ex) { error = "не удалось прочитать текст: " + ex.Message; return false; }
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject obj) { error = "корень JSON не объект"; return false; }
+            obj["Map"] = key;
+            var options = new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+            remapped = new UTF8Encoding(false).GetBytes(obj.ToJsonString(options));
+            return true;
+        }
+        catch (Exception ex) { error = "не удалось изменить карту миссии: " + ex.Message; return false; }
     }
 
     /// <summary>File name the game itself uses for a mission title, made safe for Windows.</summary>

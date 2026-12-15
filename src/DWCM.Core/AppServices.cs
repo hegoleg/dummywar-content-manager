@@ -117,7 +117,7 @@ public sealed class AppServices
     }
 
     public InstalledMod InstallArchive(string archivePath, BuildDefinition? legacyBuild, string? modernProfile,
-        IProgress<string>? progress = null, string source = "local")
+        IProgress<string>? progress = null, string source = "local", bool adaptMissionsForModern = false)
     {
         progress?.Report("Проверка архива…");
         var inspection = Inspector.Inspect(archivePath);
@@ -149,7 +149,8 @@ public sealed class AppServices
                 // the 0.0.6 and 0.0.5 games; no game installation or launcher is needed to install one.
                 if (inspection.Missions.Count == 0) throw new InvalidDataException("В файле не найдено ни одной миссии DummyWar.");
                 progress?.Report("Установка миссии…");
-                var installed = Missions.Install(archivePath, inspection.Missions, progress == null ? null : s => progress.Report(s));
+                var remap = adaptMissionsForModern ? MissionMaps.ModernMap : null;
+                var installed = Missions.Install(archivePath, inspection.Missions, progress == null ? null : s => progress.Report(s), remap);
                 var first = installed[0];
                 var title = installed.Count == 1 ? first.Title : $"«{first.Title}» (+ ещё {installed.Count - 1})";
                 Log.Info("Миссии установлены в " + Paths.MissionsDir + ": " + string.Join(", ", installed.Select(m => m.Title)));
@@ -193,6 +194,14 @@ public sealed class AppServices
     {
         Missions.Remove(mission);
         NotifyChanged();
+    }
+
+    /// <summary>Adapts an installed mission to the 0.0.6 map (SummerSteppe) in place, with a backup.</summary>
+    public MissionInfo AdaptMissionForModern(MissionInfo mission, string mapKey = MissionMaps.ModernMap)
+    {
+        var adapted = Missions.AdaptMap(mission, mapKey);
+        NotifyChanged();
+        return adapted;
     }
 
     public void RemoveMod(InstalledMod mod)

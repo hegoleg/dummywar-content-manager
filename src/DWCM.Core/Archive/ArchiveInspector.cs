@@ -211,6 +211,12 @@ public sealed class ArchiveInspector
         result.Reason = missions.Count == 1
             ? $"{first.Summary}."
             : $"Миссий в архиве: {missions.Count}. " + string.Join(" ", missions.Take(4).Select(m => $"«{m.Title}» — {m.Summary}."));
+        var incompatible = missions.Where(m => !MissionMaps.IsModernCompatible(m.Map)).Select(m => m.Map).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (incompatible.Count > 0)
+        {
+            result.Reason += " В DummyWar 0.0.6 не появится: карта " + string.Join(", ", incompatible) +
+                             " отсутствует в 0.0.6 (доступна только SummerSteppe — Fields of Sorrow).";
+        }
         result.SuggestedTitle = missions.Count == 1
             ? first.Title
             : $"{first.Title} (+ ещё {missions.Count - 1})";

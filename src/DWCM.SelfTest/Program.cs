@@ -83,7 +83,9 @@ public static class Program
             {
                 var services = new AppServices();
                 Console.WriteLine("Missions dir: " + services.Missions.Directory);
-                var installed = services.InstallArchive(args[1], null, null, new Progress<string>(Console.WriteLine));
+                var adapt = args.Skip(2).Any(a => string.Equals(a, "--adapt", StringComparison.OrdinalIgnoreCase));
+                if (adapt) Console.WriteLine("Mode: adapt missions to " + MissionMaps.ModernMap + " for 0.0.6");
+                var installed = services.InstallArchive(args[1], null, null, new Progress<string>(Console.WriteLine), "local", adapt);
                 Console.WriteLine($"Installed: {installed.KindText} «{installed.Title}»");
                 foreach (var m in services.Missions.All())
                     Console.WriteLine($"  «{m.Title}» | {m.Map} | {m.Soldiers}/{m.Vehicles}/{m.Objects} | {m.FilePath}");
@@ -162,7 +164,7 @@ public static class Program
                 {
                     Console.WriteLine($"Missions: {inspection.Missions.Count}");
                     foreach (var m in inspection.Missions)
-                        Console.WriteLine($"  «{m.Title}» map={m.Map} soldiers={m.Soldiers} vehicles={m.Vehicles} objects={m.Objects} entry={m.SourceEntry}");
+                        Console.WriteLine($"  «{m.Title}» map={m.Map} ({MissionMaps.Describe(m.Map)}) modern006={MissionMaps.IsModernCompatible(m.Map)} legacyOnly={MissionMaps.IsLegacyOnly(m.Map)} soldiers={m.Soldiers} vehicles={m.Vehicles} objects={m.Objects} entry={m.SourceEntry}");
                 }
                 if (inspection.Manifest != null)
                 {

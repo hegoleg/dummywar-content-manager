@@ -63,18 +63,29 @@ public sealed class MissionStore
     /// Installs every mission from the inspected source (a loose .json or entries of a ZIP).
     /// A mission with the same title is replaced in place (with a backup); the game never sees duplicates.
     /// </summary>
-    public List<MissionInfo> Install(string sourceArchive, IReadOnlyList<MissionInfo> missions, Action<string>? log = null)
+    public List<MissionInfo> Install(string sourceArchive, IReadOnlyList<MissionInfo> missions, Action<string>? log = null, string? remapMap = null)
     {
         if (missions == null || missions.Count == 0) throw new InvalidDataException("В источнике нет миссий DummyWar.");
         System.IO.Directory.CreateDirectory(_paths.MissionsDir);
         var existing = All();
         var installed = new List<MissionInfo>();
+        var canonicalTarget = string.IsNullOrWhiteSpace(remapMap) ? null : MissionMaps.Canonical(remapMap);
         foreach (var source in missions)
         {
             if (!TryReadSource(sourceArchive, source, out var bytes, out var readError))
                 throw new InvalidDataException($"Миссия «{source.Title}»: {readError}");
             if (!MissionFile.TryParse(bytes, source.Title, out var parsed, out var parseError) || parsed == null)
                 throw new InvalidDataException($"Миссия «{source.Title}»: {parseError}");
+
+            if (canonicalTarget != null && !string.Equals(parsed.Map, canonicalTarget, StringComparison.Ordinal))
+            {
+                if (!MissionFile.RemapMap(bytes, canonicalTarget, out var remapped, out var remapError))
+                    throw new InvalidDataException($"Миссия «{source.Title}»: {remapError}");
+                bytes = remapped;
+                if (!MissionFile.TryParse(bytes, source.Title, out parsed, out parseError) || parsed == null)
+                    throw new InvalidDataException($"Миссия «{source.Title}»: {parseError}");
+                log?.Invoke("Миссия «" + parsed.Title + "» адаптирована для карты " + MissionMaps.Describe(parsed.Map) + "…");
+            }
 
             var same = existing.FirstOrDefault(m => string.Equals(m.Title, parsed.Title, StringComparison.OrdinalIgnoreCase));
             var target = same?.FilePath ?? Path.Combine(_paths.MissionsDir, MissionFile.SafeFileName(parsed.Title) + ".json");
@@ -117,6 +128,60 @@ public sealed class MissionStore
             if (idx >= 0) existing[idx] = final; else existing.Add(final);
         }
         return installed;
+    }
+
+    /// <summary>
+    /// Adapts an already installed mission to another map (SummerSteppe for DummyWar 0.0.6):
+    /// only the top-level "Map" field changes, the old file is backed up first.
+    /// </summary>
+    public MissionInfo AdaptMap(MissionInfo mission, string mapKey = MissionMaps.ModernMap)
+    {
+        if (mission == null || string.IsNullOrWhiteSpace(mission.FilePath)) throw new InvalidOperationException("Не указан файл миссии.");
+        var dirFull = Path.GetFullPath(_paths.MissionsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fileFull = Path.GetFullPath(mission.FilePath);
+        if (!IsInside(dirFull, fileFull)) throw new InvalidOperationException("Файл находится вне папки миссий игры — изменение отменено.");
+        if (!File.Exists(fileFull)) throw new FileNotFoundException("Файл миссии не найден.", fileFull);
+        var info = new FileInfo(fileFull);
+        if (info.Length > MissionFile.MaxBytes) throw new InvalidDataException("Файл слишком большой для миссии.");
+        var bytes = File.ReadAllBytes(fileFull);
+        if (!MissionFile.TryParse(bytes, mission.Title, out var parsed, out var parseError) || parsed == null)
+            throw new InvalidDataException("Не удалось прочитать миссию: " + parseError);
+
+        var target = MissionMaps.Canonical(mapKey);
+        if (target.Length == 0) throw new InvalidOperationException("Не указана карта для адаптации.");
+        if (string.Equals(parsed.Map, target, StringComparison.Ordinal))
+            return new MissionInfo
+            {
+                Title = parsed.Title, Map = parsed.Map, Briefing = parsed.Briefing, Objective = parsed.Objective, Weather = parsed.Weather,
+                Soldiers = parsed.Soldiers, Vehicles = parsed.Vehicles, Objects = parsed.Objects,
+                FilePath = fileFull, ModifiedAt = info.LastWriteTime, SizeBytes = bytes.Length
+            };
+
+        if (!MissionFile.RemapMap(bytes, target, out var remapped, out var remapError))
+            throw new InvalidDataException(remapError);
+        if (!MissionFile.TryParse(remapped, mission.Title, out var adapted, out var adaptedError) || adapted == null)
+            throw new InvalidDataException("После адаптации миссия не читается: " + adaptedError);
+
+        try
+        {
+            var backupDir = Path.Combine(_paths.BackupsDir, "missions", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            System.IO.Directory.CreateDirectory(backupDir);
+            File.Copy(fileFull, Path.Combine(backupDir, Path.GetFileName(fileFull)), true);
+        }
+        catch (Exception ex) { Log.Warn("missions backup: " + ex.Message); }
+
+        var tmp = fileFull + ".dwcm-part";
+        File.WriteAllBytes(tmp, remapped);
+        if (File.Exists(fileFull)) File.Delete(fileFull);
+        File.Move(tmp, fileFull);
+        Log.Info($"Миссия «{adapted.Title}» адаптирована: {parsed.Map} → {adapted.Map} ({fileFull})");
+        var fileInfo = new FileInfo(fileFull);
+        return new MissionInfo
+        {
+            Title = adapted.Title, Map = adapted.Map, Briefing = adapted.Briefing, Objective = adapted.Objective, Weather = adapted.Weather,
+            Soldiers = adapted.Soldiers, Vehicles = adapted.Vehicles, Objects = adapted.Objects,
+            FilePath = fileFull, ModifiedAt = fileInfo.LastWriteTime, SizeBytes = remapped.Length
+        };
     }
 
     public void Remove(MissionInfo mission)

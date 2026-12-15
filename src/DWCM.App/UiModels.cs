@@ -26,7 +26,20 @@ public sealed class MissionRow
 {
     public required MissionInfo Mission { get; init; }
     public string Title => Mission.Title;
-    public string Map => string.IsNullOrWhiteSpace(Mission.Map) ? "карта не указана" : Mission.Map;
+    public bool IsModernCompatible => MissionMaps.IsModernCompatible(Mission.Map);
+    public bool IsLegacyOnly => MissionMaps.IsLegacyOnly(Mission.Map);
+    public string MapLabel => IsModernCompatible
+        ? MissionMaps.DisplayName(Mission.Map)
+        : IsLegacyOnly
+            ? MissionMaps.DisplayName(Mission.Map) + " · только 0.0.5"
+            : MissionMaps.Describe(Mission.Map) + " · не из 0.0.6";
+    public string CompatibilityWarning => IsModernCompatible
+        ? ""
+        : IsLegacyOnly
+            ? $"В DummyWar 0.0.6 не появится: карта {Mission.Map} есть только в 0.0.5. Нажмите «Для 0.0.6», чтобы перенести миссию на SummerSteppe (Fields of Sorrow)."
+            : $"Карта {Mission.Map} отсутствует в DummyWar 0.0.6 (доступна только SummerSteppe — Fields of Sorrow). Миссию можно адаптировать кнопкой «Для 0.0.6».";
+    public Visibility WarningVisibility => IsModernCompatible ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility AdaptVisibility => IsModernCompatible ? Visibility.Collapsed : Visibility.Visible;
     public string CountsText => $"бойцов: {Mission.Soldiers} · техники: {Mission.Vehicles} · объектов: {Mission.Objects}";
     public string BriefingPreview => Preview(Mission);
     public string PathText => Mission.FilePath;
