@@ -130,6 +130,27 @@ public sealed class SafeZip
         return count;
     }
 
+    /// <summary>Reads one entry into memory, refusing anything larger than maxBytes.</summary>
+    public static byte[] ReadBytes(string zipPath, string entryName, long maxBytes)
+    {
+        using var fs = File.OpenRead(zipPath);
+        using var za = new ZipArchive(fs, ZipArchiveMode.Read);
+        var e = za.Entries.FirstOrDefault(x =>
+            string.Equals(Normalize(x.FullName), Normalize(entryName), StringComparison.OrdinalIgnoreCase));
+        if (e == null) throw new FileNotFoundException("Нет файла в архиве: " + entryName);
+        if (e.Length > maxBytes) throw new InvalidDataException("Файл в архиве слишком большой: " + entryName);
+        using var s = e.Open();
+        using var ms = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = s.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (ms.Length + read > maxBytes) throw new InvalidDataException("Файл в архиве слишком большой: " + entryName);
+            ms.Write(buffer, 0, read);
+        }
+        return ms.ToArray();
+    }
+
     public static string ReadTextEntry(string zipPath, string entryName)
     {
         using var fs = File.OpenRead(zipPath);

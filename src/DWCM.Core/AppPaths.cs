@@ -19,8 +19,9 @@ public sealed class AppPaths
     public string BuildsFile { get; }
     public string LogFile { get; }
     public string CatalogCacheFile { get; }
+    public string MissionsDir { get; }
 
-    public AppPaths(string? baseDir = null)
+    public AppPaths(string? baseDir = null, string? missionsDir = null)
     {
         BaseDir = baseDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -38,6 +39,10 @@ public sealed class AppPaths
         BuildsFile = Path.Combine(BaseDir, "builds.json");
         LogFile = Path.Combine(LogsDir, "dwcm.log");
         CatalogCacheFile = Path.Combine(CacheDir, "catalog.json");
+        // The game reads custom missions from Documents\DummyWar\Missions (same in 0.0.5 and 0.0.6).
+        MissionsDir = string.IsNullOrWhiteSpace(missionsDir)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DummyWar", "Missions")
+            : missionsDir;
         Ensure();
     }
 
@@ -65,7 +70,4 @@ public sealed class AppPaths
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         "AppData", "LocalLow", "Smiling Snail Studios", "DummyWar", "Mods", "Logs");
 
-    public string MissionsDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-        "DummyWar", "Missions");
 }

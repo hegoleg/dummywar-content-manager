@@ -15,7 +15,8 @@ Supports both game branches:
 
 ## Features
 
-- **Drag & drop** any ZIP, `.dwm`, or folder. Automatic detection of `.dwm`, BepInEx plugins, game overlays, and missions.
+- **Drag & drop** any ZIP, `.dwm`, mission `.json`, or folder. Automatic detection of `.dwm`, BepInEx plugins, game overlays, and genuine DummyWar missions.
+- **DummyWar missions** — drop a mission `.json` (or a ZIP with missions): DWCM validates it, shows title, map and unit counts, and installs it into `Documents\DummyWar\Missions`, where DummyWar 0.0.6 and 0.0.5 read custom missions. The **Missions** tab lists installed missions and lets you add, open the folder, and delete them. The official DummyWar Launcher does not install missions — use Content Manager for that.
 - **`.dwm` validation** — `manifest.json`, `checksums.json`, per-file SHA-256, package digest.
 - **0.0.6 profiles** — reads/writes the game's own profile format and active profile.
 - **0.0.5 builds** — isolated game folder per build; the base game is not modified (`DummyWar_Data` / `MonoBleedingEdge` junctions, hardlinks for large files).
@@ -31,8 +32,8 @@ Supports both game branches:
 
 See the latest **Releases** page.
 
-- `DummyWarContentManager-1.4.0.zip` — small build; requires **.NET 8 Desktop Runtime**.
-- `DummyWarContentManager-1.4.0-selfcontained.zip` — no .NET installation required.
+- `DummyWarContentManager-1.5.0.zip` — small build; requires **.NET 8 Desktop Runtime**.
+- `DummyWarContentManager-1.5.0-selfcontained.zip` — no .NET installation required.
 
 **Keep the `assets` folder next to the exe.** It contains the full Mono BCL needed by BepInEx on DummyWar 0.0.5 (the game ships a stripped `mscorlib`) and the DWMP shim.
 
@@ -42,6 +43,13 @@ See the latest **Releases** page.
 2. Check that the game path is detected in the bottom-left; otherwise open **Settings** and choose `DummyWar.exe`.
 3. Drag a ZIP into the window. DWCM shows what it found and asks for confirmation.
 4. Open **Builds**, pick or create a build, tick mods, press **Launch**.
+
+### Missions
+
+- Open **Missions** → **Add mission (.json / .zip)**, or simply drop the mission file onto the manager window.
+- DWCM validates it and copies it to `Documents\DummyWar\Missions\<title>.json`. Neither 0.0.5 nor BepInEx is required for missions.
+- Start the game → **Missions** tab in the main menu → pick the mission → **Play**. Verified on DummyWar 0.0.6.
+- Reinstalling a mission with the same title replaces the file (the old one is kept under `%LOCALAPPDATA%\DummyWarContentManager\backups\missions\`). Use **Delete** on the Missions tab to remove one.
 
 ### 0.0.6
 - Profiles are the game's own profiles; **Vanilla** always means no mods.
@@ -80,8 +88,10 @@ Self-contained build:
     modern\<id>\<id>.dwm
   builds\legacy\<id>\game\
   tools\BepInEx_5.4.23.6_win_x64
-  cache\, logs\, backups\
+  cache\, logs\, backups\missions\
 ```
+
+Missions live in the game's own folder: `Documents\DummyWar\Missions\*.json`.
 
 ## Limitations
 

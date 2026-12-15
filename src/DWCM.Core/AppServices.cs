@@ -20,6 +20,7 @@ public sealed class AppServices
     public ModernProfileStore Profiles { get; }
     public CatalogClient Catalog { get; }
     public MigrationAnalyzer Migration { get; }
+    public MissionStore Missions { get; }
 
     public List<GameInstallInfo> Games { get; private set; } = new();
     public GameInstallInfo? ModernGame => Games.FirstOrDefault(g => g.Kind == GameKind.Modern);
@@ -41,6 +42,7 @@ public sealed class AppServices
         Profiles = new ModernProfileStore(Paths.ModernProfilesDir);
         Catalog = new CatalogClient(Paths);
         Migration = new MigrationAnalyzer(Paths);
+        Missions = new MissionStore(Paths);
         RefreshGames();
         try { Profiles.EnsureDefaultAndActive(); } catch (Exception ex) { Log.Warn("profiles: " + ex.Message); }
     }
@@ -141,19 +143,28 @@ public sealed class AppServices
                 return mod;
             }
 
-            if (inspection.Kind is ContentKind.LegacyPlugin or ContentKind.Overlay or ContentKind.Mission)
+            if (inspection.Kind == ContentKind.Mission)
+            {
+                // Missions are plain JSON in Documents\DummyWar\Missions and are read by both
+                // the 0.0.6 and 0.0.5 games; no game installation or launcher is needed to install one.
+                if (inspection.Missions.Count == 0) throw new InvalidDataException("В файле не найдено ни одной миссии DummyWar.");
+                progress?.Report("Установка миссии…");
+                var installed = Missions.Install(archivePath, inspection.Missions, progress == null ? null : s => progress.Report(s));
+                var first = installed[0];
+                var title = installed.Count == 1 ? first.Title : $"«{first.Title}» (+ ещё {installed.Count - 1})";
+                Log.Info("Миссии установлены в " + Paths.MissionsDir + ": " + string.Join(", ", installed.Select(m => m.Title)));
+                NotifyChanged();
+                return new InstalledMod
+                {
+                    Id = "missions", Title = title, Kind = ContentKind.Mission, GameVersion = "0.0.6 / 0.0.5",
+                    Source = source, SourceArchive = archivePath, StoragePath = Paths.MissionsDir,
+                    Files = installed.Select(m => m.FilePath).ToList(), InstalledAt = DateTimeOffset.Now
+                };
+            }
+
+            if (inspection.Kind is ContentKind.LegacyPlugin or ContentKind.Overlay)
             {
                 if (LegacyGame == null) throw new InvalidOperationException("Не найдена установленная DummyWar 0.0.5.");
-                if (inspection.Kind == ContentKind.Mission)
-                {
-                    var dir = Paths.MissionsDir;
-                    Directory.CreateDirectory(dir);
-                    SafeZip.ExtractToDirectory(archivePath, dir, null, true, log: progress == null ? null : s => progress.Report(s));
-                    ArchiveInspector.Cleanup(inspection);
-                    Log.Info("Миссии установлены в " + dir);
-                    NotifyChanged();
-                    return new InstalledMod { Id = "missions", Title = "Миссии", Kind = ContentKind.Mission, StoragePath = dir };
-                }
                 progress?.Report("Распаковка мода…");
                 var mod = Installer.InstallLegacy(inspection, source);
                 var build = legacyBuild ?? Builds.All().FirstOrDefault(b => b.GameKind == GameKind.Legacy);
@@ -176,6 +187,12 @@ public sealed class AppServices
         {
             ArchiveInspector.Cleanup(inspection);
         }
+    }
+
+    public void RemoveMission(MissionInfo mission)
+    {
+        Missions.Remove(mission);
+        NotifyChanged();
     }
 
     public void RemoveMod(InstalledMod mod)

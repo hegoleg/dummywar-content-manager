@@ -20,6 +20,7 @@ public partial class MainWindow : Window
 {
     private readonly AppServices _s;
     private List<ModRow> _allMods = new();
+    private List<MissionRow> _allMissions = new();
     private List<CatalogRow> _allCatalog = new();
     private List<MigrationRow> _migrationRows = new();
     private MigrationRow? _currentMigration;
@@ -51,7 +52,7 @@ public partial class MainWindow : Window
         {
             _loaded = true;
             RefreshAll();
-            SetStatus("Готово. Перетащите ZIP или .dwm в окно.");
+            SetStatus("Готово. Перетащите ZIP, .dwm или .json миссии в окно.");
             if (_startupUpdateError != null)
             {
                 ShowStartupUpdateError(_startupUpdateError);
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
             if (!IsLoaded) return;
             RefreshGamesUi();
             LoadLibrary();
+            LoadMissions();
             LoadBuilds();
             UpdateSettingsUi();
         }));
@@ -384,6 +386,7 @@ public partial class MainWindow : Window
     {
         RefreshGamesUi();
         LoadLibrary();
+        LoadMissions();
         LoadBuilds();
         UpdateSettingsUi();
         LoadCatalogCache();
@@ -540,6 +543,7 @@ public partial class MainWindow : Window
     {
         if (!_loaded || sender is not RadioButton rb) return;
         PageLibrary.Visibility = Visibility.Collapsed;
+        PageMissions.Visibility = Visibility.Collapsed;
         PageBuilds.Visibility = Visibility.Collapsed;
         PageCatalog.Visibility = Visibility.Collapsed;
         PageMigration.Visibility = Visibility.Collapsed;
@@ -550,6 +554,13 @@ public partial class MainWindow : Window
             PageTitle.Text = "Библиотека";
             PageSubtitle.Text = "Моды, установленные в менеджер";
             LoadLibrary();
+        }
+        else if (rb == NavMissions)
+        {
+            PageMissions.Visibility = Visibility.Visible;
+            PageTitle.Text = "Миссии";
+            PageSubtitle.Text = "Пользовательские миссии DummyWar · Документы\\DummyWar\\Missions";
+            LoadMissions();
         }
         else if (rb == NavBuilds)
         {
@@ -667,6 +678,75 @@ public partial class MainWindow : Window
                 SetStatus($"«{row.Title}» добавлен в сборку {build.Name}");
                 LoadBuilds();
             }
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    // ------------------------------------------------------------------ missions
+
+    private void LoadMissions()
+    {
+        if (!_loaded) return;
+        try
+        {
+            _allMissions = _s.Missions.All().Select(m => new MissionRow { Mission = m }).ToList();
+            MissionsList.ItemsSource = _allMissions;
+            MissionsSummary.Text = _allMissions.Count == 0
+                ? "Миссий: 0 · " + _s.Paths.MissionsDir
+                : $"Миссий: {_allMissions.Count} · " + _s.Paths.MissionsDir;
+            MissionsEmpty.Visibility = _allMissions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("missions: " + ex.Message);
+            SetStatus("Ошибка чтения миссий: " + ex.Message);
+        }
+    }
+
+    private async void AddMission_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Выберите миссию DummyWar",
+            Filter = "Миссии DummyWar (*.json;*.zip)|*.json;*.zip|Миссия .json (*.json)|*.json|ZIP с миссиями (*.zip)|*.zip|Все файлы (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog() == true) await InstallFilesAsync(dlg.FileNames);
+    }
+
+    private void RefreshMissions_Click(object sender, RoutedEventArgs e) => LoadMissions();
+
+    private void OpenMissionsFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(_s.Paths.MissionsDir);
+            ProcessUtil.OpenFolder(_s.Paths.MissionsDir);
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void OpenMissionFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MissionRow row) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(row.Mission.FilePath);
+            if (!string.IsNullOrWhiteSpace(dir)) ProcessUtil.OpenFolder(dir);
+        }
+        catch (Exception ex) { ShowError(ex); }
+    }
+
+    private void RemoveMission_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MissionRow row) return;
+        if (MessageBox.Show($"Удалить миссию «{row.Title}»?\n\nФайл будет удалён из папки миссий:\n{row.Mission.FilePath}", "Удаление миссии",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        try
+        {
+            _s.RemoveMission(row.Mission);
+            LoadMissions();
+            SetStatus("Миссия удалена: " + row.Title);
         }
         catch (Exception ex) { ShowError(ex); }
     }
@@ -993,8 +1073,8 @@ public partial class MainWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Выберите мод",
-            Filter = "Моды DummyWar (*.zip;*.dwm)|*.zip;*.dwm|ZIP (*.zip)|*.zip|Пакет .dwm (*.dwm)|*.dwm|Все файлы (*.*)|*.*",
+            Title = "Выберите мод или миссию",
+            Filter = "Моды и миссии DummyWar (*.zip;*.dwm;*.json)|*.zip;*.dwm;*.json|ZIP (*.zip)|*.zip|Пакет .dwm (*.dwm)|*.dwm|Миссия .json (*.json)|*.json|Все файлы (*.*)|*.*",
             Multiselect = true
         };
         if (dlg.ShowDialog() == true) await InstallFilesAsync(dlg.FileNames);
@@ -1020,10 +1100,19 @@ public partial class MainWindow : Window
                 var inspection = _s.Inspector.Inspect(source);
                 if (inspection.Kind == ContentKind.Unknown)
                     throw new InvalidDataException(inspection.Reason);
-                var target = inspection.Kind == ContentKind.ModernPackage ? "DummyWar 0.0.6 → Mods\\Packages" : "DummyWar 0.0.5 → библиотека / сборка";
-                var text = $"Найден: {inspection.KindText}\n{inspection.SuggestedTitle} {inspection.SuggestedVersion}\n\nКуда: {target}\n\n{inspection.Reason}\n\nУстановить?";
+                var isMission = inspection.Kind == ContentKind.Mission;
+                var target = inspection.Kind switch
+                {
+                    ContentKind.ModernPackage => "DummyWar 0.0.6 → Mods\\Packages",
+                    ContentKind.Mission => "Документы → DummyWar\\Missions (игра увидит миссию в своём списке)",
+                    _ => "DummyWar 0.0.5 → библиотека / сборка"
+                };
+                var heading = string.IsNullOrWhiteSpace(inspection.SuggestedVersion)
+                    ? inspection.SuggestedTitle
+                    : inspection.SuggestedTitle + " " + inspection.SuggestedVersion;
+                var text = $"{(isMission ? "Найдена" : "Найден")}: {inspection.KindText}\n{heading}\n\nКуда: {target}\n\n{inspection.Reason}\n\nУстановить?";
                 SetBusy(false, "");
-                if (MessageBox.Show(text, "Установка мода", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                if (MessageBox.Show(text, isMission ? "Установка миссии" : "Установка мода", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 {
                     ArchiveInspector.Cleanup(inspection);
                     continue;
@@ -1032,12 +1121,21 @@ public partial class MainWindow : Window
                 ArchiveInspector.Cleanup(inspection);
                 var build = _currentBuild?.Build;
                 var profile = ModernProfileCombo.SelectedItem as string;
-                SetBusy(true, "Установка " + inspection.SuggestedTitle + "…");
+                SetBusy(true, (isMission ? "Установка миссии " : "Установка ") + inspection.SuggestedTitle + "…");
                 var mod = await Task.Run(() => _s.InstallArchive(source, build, profile,
                     new Progress<string>(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s))))));
-                SetStatus("Установлено: " + mod.Title + (string.IsNullOrWhiteSpace(mod.Version) ? "" : " " + mod.Version));
-                if (mod.IsLegacy && !_s.BepInEx.IsInstalled)
-                    SetStatus("Мод установлен. Для запуска 0.0.5 нужен BepInEx — установите его в настройках.");
+                if (isMission)
+                {
+                    SetStatus("Миссия установлена: «" + mod.Title + "» → " + _s.Paths.MissionsDir + ". Запустите игру и выберите её в списке миссий.");
+                    LoadMissions();
+                    if (NavMissions.IsChecked != true) NavMissions.IsChecked = true;
+                }
+                else
+                {
+                    SetStatus("Установлено: " + mod.Title + (string.IsNullOrWhiteSpace(mod.Version) ? "" : " " + mod.Version));
+                    if (mod.IsLegacy && !_s.BepInEx.IsInstalled)
+                        SetStatus("Мод установлен. Для запуска 0.0.5 нужен BepInEx — установите его в настройках.");
+                }
             }
             catch (Exception ex)
             {

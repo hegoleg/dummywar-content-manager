@@ -22,6 +22,24 @@ public sealed class ModRow
     public string PathText => Mod.StoragePath;
 }
 
+public sealed class MissionRow
+{
+    public required MissionInfo Mission { get; init; }
+    public string Title => Mission.Title;
+    public string Map => string.IsNullOrWhiteSpace(Mission.Map) ? "карта не указана" : Mission.Map;
+    public string CountsText => $"бойцов: {Mission.Soldiers} · техники: {Mission.Vehicles} · объектов: {Mission.Objects}";
+    public string BriefingPreview => Preview(Mission);
+    public string PathText => Mission.FilePath;
+
+    private static string Preview(MissionInfo m)
+    {
+        var text = !string.IsNullOrWhiteSpace(m.Briefing) ? m.Briefing : m.Objective;
+        if (string.IsNullOrWhiteSpace(text)) return "Без брифинга";
+        text = string.Join(" ", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)).Trim();
+        return text.Length > 220 ? text[..220].TrimEnd() + "…" : text;
+    }
+}
+
 public sealed class BuildRow
 {
     public BuildDefinition? Build { get; init; }

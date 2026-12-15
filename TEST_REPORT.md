@@ -1,135 +1,75 @@
 # DWCM — отчёт о проверке
 
-Дата: **2026-12-13**, время проверки: **15:10–15:20 +05:00**.
+Дата: **2026-12-15**. Версия: **1.5.0** (поддержка миссий).
 
 ## Сборка
 
 ```text
 DummyWarContentManager.sln  Release — успешно, 0 предупреждений, 0 ошибок
-dist\DummyWarContentManager\DummyWarContentManager.exe — 1 041 177 байт
-dist\selfcontained-1.4.0\DummyWarContentManager\DummyWarContentManager.exe — 162 590 510 байт
-dist\DummyWarContentManager\assets\MonoBcl\mscorlib.dll — 4 638 208 байт
-dist\DummyWarContentManager\assets\DWMP.BepInExShim.dll — 5 120 байт
-version.txt — 1.4.0; build-variant.txt — framework-dependent / self-contained
+dist\DummyWarContentManager\DummyWarContentManager.exe — 1 058 585 байт (framework-dependent)
+dist\selfcontained-1.5.0\DummyWarContentManager\DummyWarContentManager.exe — 162 607 918 байт (self-contained)
+version.txt — 1.5.0; build-variant.txt — framework-dependent / self-contained
 ```
 
 ## Автотесты
 
-`DWCM.SelfTest` (Release): **61 PASS / 0 FAIL, ALL TESTS PASSED**.
+`DWCM.SelfTest` (Release): **95 PASS / 0 FAIL, ALL TESTS PASSED**.
 
-Проверены:
+Из них 34 новых теста миссий (`MissionTests`):
 
-- валидация `.dwm` (manifest/checksums, SHA-256, digest, подмена файла, path traversal);
-- профили 0.0.6 (создание, активный, включение/выключение, переименование, сохранение);
-- классификация архивов: flat DLL, BepInEx layout, wrapper-folder overlay;
-- сборки 0.0.5: Vanilla, Doorstop, BepInEx — layout, junction, hardlink, INI, плагины;
-- каталог dummywar.dev: парсинг, cache, external, download ZIP;
-- zip-slip и лимиты;
-- updater: проверка версии, выбор asset, URL allowlist, SHA-256/digest,
-  безопасная распаковка, ошибки, helper-скрипт, startup error report;
-- живое скачивание asset 1.3.1 с GitHub: 21 576 191 байт, SHA-256 совпал с digest.
+- распознавание настоящего формата миссии: `Map`, `Name`, `Entries`, брифинг, подсчёт бойцов (Kind 0), техники (Kind 1) и объектов (Kind 2);
+- `.json` без `Name` получает имя файла; UTF-8 с BOM читается; переименованный файл (не `.json`) определяется по содержимому;
+- обычный JSON (`mod.json`), повреждённый JSON и JSON с чужими полями вместо записей отклоняются с понятной причиной, без падения;
+- ZIP с миссией во вложенной папке, ZIP с двумя миссиями и лишним JSON (лишний пропускается), ZIP только с чужим JSON — не миссия;
+- ZIP с путём `../evil.json` отклоняется (zip-slip), запись идёт только в папку миссий;
+- установка `.json` через `AppServices.InstallArchive` без сборки 0.0.5: файл `<название>.json` в папке миссий, список и статистика читаются;
+- повторная установка того же названия не создаёт дубликат, старый файл уходит в `backups\missions\...`, содержимое обновляется;
+- установка всех миссий из ZIP, не-миссии из него не копируются;
+- `RemoveMission` удаляет файл, не трогает остальные, отказывает файлам вне папки миссий и путям с `..`;
+- опасное название миссии с `/`, `..`, `:` не выводит файл за пределы папки миссий.
 
-Команда:
+Остальные 61 тест (`.dwm`, профили, сборки 0.0.5, каталог, zip-slip, updater) продолжают проходить — все PASS.
 
-```powershell
-& "$env:LOCALAPPDATA\dotnet8\dotnet.exe" run --project src\DWCM.SelfTest -c Release
-```
+## Настоящий файл миссии
 
-## Интеграция с настоящими файлами
-
-`--integration`: **ALL TESTS PASSED**.
-
-- реальный `battle-tweaks.zip` с dummywar.dev → `.dwm` распознан, checksums/digest верны, установлен в тестовую библиотеку;
-- реальная DummyWar 0.0.5 (`C:\Games\DummyWar-005-Multiplayer`);
-- реальный `RealTrauma-0.9.1.zip` → BepInEx-плагин установлен в тестовую библиотеку;
-- сборка BepInEx: `DummyWar.exe` + junction `DummyWar_Data` + `BepInEx/core/BepInEx.Preloader.dll` + `RealTrauma.dll`;
-- базовая игра не изменена (SHA-256 `DummyWar.Multiplayer.dll` до/после совпал);
-- сборка BepInEx + DWMP: `DummyWar.Multiplayer.dll`, `DWMP.BepInExShim.dll`, `DummyWar_MP.ini` на месте, doorstop указывает на BepInEx.
-
-## Запуск игры
-
-`--smoke-launch`:
+`2f90deaa87762289.json` (240 757 байт) из `Downloads`:
 
 ```text
-BepInEx log: FOUND ...\BepInEx\LogOutput.log
-[Message: BepInEx] BepInEx 5.4.23.6 - DummyWar
-[Info   : BepInEx] Loading [DWMP BepInEx Shim 1.0.0]
-[Info   :DWMP BepInEx Shim] DWMP started through BepInEx shim
-[Info   : BepInEx] Loading [Real Trauma 0.9.1]
-[Info   :Real Trauma] Real Trauma 0.9.1: 16 hook(s) in place.
-[Message: BepInEx] Chainloader startup complete
+Kind: Миссия
+Title: Трёхглавый Орёл
+Game: 0.0.6 / 0.0.5
+Reason: Карта SummerSteppe · бойцов: 116 · техники: 13 · объектов: 7.
+Missions: 1
+  «Трёхглавый Орёл» map=SummerSteppe soldiers=116 vehicles=13 objects=7
 ```
 
-`--smoke-dwmp`: сборка Doorstop запущена, `dwmp.log` создан:
+Установлен в `C:\Users\Egor\Documents\DummyWar\Missions\Трёхглавый Орёл.json`
+(240 757 байт, байты исходника).
 
-```text
-DummyWar Multiplayer 0.9.7 entrypoint (scene hook)
-```
+## UI (Content Manager, сборка из `bin\Release`)
 
-## Онлайн-мод по кнопке 0.0.5
+Проверено через UI Automation и снимки окна:
 
-Сборка **«DWMP Steam Mod»** (`dwmp-only-116d39`, loader Doorstop) назначена
-сборкой по умолчанию в `settings.json` (`defaultLegacyBuildId`). При выборе версии
-0.0.5 она автоматически выбирается в шапке. Проверка нажатия «ЗАПУСТИТЬ 0.0.5»
-через UI Automation:
+- в боковом меню появилась вкладка **«Миссии»**; заголовок «Миссии», подзаголовок с путём `Документы\DummyWar\Missions`;
+- вкладка показывает установленную миссию: название, карту `SummerSteppe`, «бойцов: 116 · техники: 13 · объектов: 7», начало брифинга, полный путь, кнопки «Папка» и «Удалить»;
+- **«Добавить миссию (.json / .zip)»** открывает диалог с фильтром миссий; выбор копии миссии с названием «Проверка UI — Орёл» показал диалог подтверждения «Установка миссии» (куда, карта, состав) → после «Да» файл `Проверка UI — Орёл.json` (185 771 байт) появился в папке, список показал «Миссий: 2»;
+- **«Удалить»** у этой строки: подтверждение «Удаление миссии» → файл удалён, список снова «Миссий: 1», в статусе «Удалена миссия «Проверка UI — Орёл»»;
+- лог `dwcm.log`: ошибка 1.4.0 `InvalidDataException: это не ZIP-архив` на `.json` больше не возникает — вместо неё `Установлена миссия «...» → ...`.
 
-```text
-selected = DWMP Steam Mod
-DummyWar PID 14384 запущен
-dwmp.log: Manager created
-dwmp.log: Update check: latest 0.9.7, local 0.9.7
-dwmp.log: Lobby list: 0 server(s).
-```
+## Проверка в игре DummyWar 0.0.6
 
-Это и есть онлайн-мод (DWMP Steam), взятый из базовой папки 0.0.5.
+- `DummyWar.exe` (0.0.6) запущен, главное меню → вкладка **Missions**;
+- в списке отображается **«Трёхглавый Орёл»**, подпись `Fields of Sorrow · your own`, начало брифинга и кнопка **Play**;
+- скриншот: `docs\missions-game-0.0.6.png`.
 
-`--bepinex-e2e`: официальный BepInEx 5.4.23.6 x64 скачан с GitHub, размер и SHA-256 совпали, preloader распакован.
+## Ограничения
 
-## 0.0.6 end-to-end
-
-`--modern-e2e`:
-
-```text
-Installed: Battle Tweaks -> ...\LocalLow\Smiling Snail Studios\DummyWar\Mods\Packages\dwmods.battle-tweaks.dwm
-File exists: True
-Active profile: Default, enabled: True
-After remove, file exists: False
-After remove, in profile: False
-```
-
-## Каталог
-
-`--catalog`: получено **63** мода с dummywar.dev; `--catalog --download 5778bccd` скачал ZIP 7 677 байт.
-
-## UI
-
-Запуск опубликованного exe проверен через UI Automation:
-
-- окно `DummyWar Content Manager` создаётся, процесс отвечает;
-- вкладки Library/Builds/Catalog/Settings находятся;
-- каталог показывает **64 из 64** (кэш), список модов и обложки (WebP), они кэшируются в `%LOCALAPPDATA%\DummyWarContentManager\cache\covers`;
-- сборки и библиотека читаются.
-
-## Миграционный анализ 0.0.5 → 0.0.6
-
-Команда `--migrate` проанализировала пять ZIP-модов из `Mods\Packages`:
-
-| Мод | Вердикт | Harmony | Типов игры |
-|---|---|---:|---:|
-| DummyWar Global AI Overhaul | Ручной порт: C#/Harmony | 4 | 14 |
-| Body and Action Camera | Ручной порт: C#/Harmony | 2 | 6 |
-| Immersive Death | Ручной порт: C#/Harmony | 4 | 2 |
-| Smart Combat (RCOS) | Ручной порт: C#/Harmony | 2 | 27 |
-| Real Trauma | Ручной порт: C#/Harmony | 2 | 17 |
-
-Для каждого создан `report.md`, `report.json` и заготовка DWSDK (`skeleton/`). Автоматический `.dwm` не создаётся: все пять — BepInEx DLL-плагины с Harmony/Assembly-CSharp, а 0.0.6 не загружает DLL.
-
-Вкладка **«Миграция 0.0.5 → 0.0.6»** в приложении показывает эти отчёты и умеет анализировать новые ZIP/DLL.
+- Официальный DummyWar Launcher (Smiling Snail Studios, Electron 1.0.2) миссии не устанавливает: в его коде нет работы с миссиями, есть только игра/обновления и мастерская `.dwm`. Миссии ставит DummyWar Content Manager.
+- Формат миссии — JSON редактора DummyWar; произвольные JSON отклоняются.
 
 ## Артефакты
 
-- `dist\DummyWarContentManager\DummyWarContentManager.exe`
-- `dist\DummyWarContentManager-1.3.1.zip`
-- `dist\SHA256SUMS.txt`
-
-SHA-256 ZIP: см. `dist\SHA256SUMS.txt` (файл обновляется при каждой перепаковке).
+- `dist\DummyWarContentManager\DummyWarContentManager.exe` — framework-dependent
+- `dist\DummyWarContentManager-1.5.0.zip` — framework-dependent, с `assets`
+- `dist\DummyWarContentManager-1.5.0-selfcontained.zip` — self-contained, с `assets`
+- `dist\SHA256SUMS.txt` — контрольные суммы (обновляется при перепаковке)

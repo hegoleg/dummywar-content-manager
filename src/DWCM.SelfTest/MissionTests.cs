@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using DWCM.Core;
+
+namespace DWCM.SelfTest;
+
+public static class MissionTests
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
+    private const string Sample = """
+    {
+      "Map": "SummerSteppe",
+      "Name": "Тестовая миссия",
+      "NextGroup": 3,
+      "NextId": 10,
+      "Entries": [
+        { "Id": 1, "Kind": 0, "Team": 1, "Role": 9, "Name": "Sgt. Test", "Primary": "ak105", "At": { "x": 1.0, "y": 0.0, "z": -2.0 } },
+        { "Id": 2, "Kind": 1, "Team": 1, "Name": "Battle tank", "Vehicle": "tank", "At": { "x": 2.0, "y": 0.0, "z": -3.0 } },
+        { "Id": 3, "Kind": 2, "Team": 1, "Name": "Supplies", "At": { "x": 3.0, "y": 0.0, "z": -4.0 } }
+      ],
+      "Briefing": "Краткий брифинг.\nВторая строка.",
+      "Objective": "Удержать плацдарм.",
+      "Win": 1,
+      "Player": 1,
+      "SkyWeather": "rain"
+    }
+    """;
+
+    private static string SampleNamed(string name) => Sample.Replace("\"Name\": \"Тестовая миссия\"", "\"Name\": \"" + name + "\"");
+
+    private static void WriteZip(string path, params (string name, string text)[] entries)
+    {
+        using var fs = File.Create(path);
+        using var za = new ZipArchive(fs, ZipArchiveMode.Create);
+        foreach (var (name, text) in entries)
+        {
+            using var s = za.CreateEntry(name).Open();
+            var bytes = Utf8NoBom.GetBytes(text);
+            s.Write(bytes, 0, bytes.Length);
+        }
+    }
+
+    public static void Run(Action<string, bool, string?> report)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "dwcm-mission-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var appDir = Path.Combine(root, "app");
+        var missionsDir = Path.Combine(root, "docs", "DummyWar", "Missions");
+        var paths = new AppPaths(appDir, missionsDir);
+        var inspector = new ArchiveInspector(paths);
+
+        try
+        {
+            // 1. A real-format mission exported as a loose .json.
+            var loose = Path.Combine(root, "2f90deaa87762289.json");
+            File.WriteAllText(loose, Sample, Utf8NoBom);
+            var i1 = inspector.Inspect(loose);
+            report("Loose mission JSON classified as mission", i1.Kind == ContentKind.Mission, i1.Kind + " / " + i1.Reason);
+            var m1 = i1.Missions.FirstOrDefault();
+            report("Mission title read from Name", m1?.Title == "Тестовая миссия", m1?.Title);
+            report("Mission map read", m1?.Map == "SummerSteppe", m1?.Map);
+            report("Mission unit counts (1/1/1)", m1 != null && m1.Soldiers == 1 && m1.Vehicles == 1 && m1.Objects == 1,
+                m1 == null ? "null" : $"{m1.Soldiers}/{m1.Vehicles}/{m1.Objects}");
+            report("Mission briefing read", m1?.Briefing.StartsWith("Краткий брифинг", StringComparison.Ordinal) == true, m1?.Briefing);
+            report("Inspected title uses mission Name", i1.SuggestedTitle == "Тестовая миссия", i1.SuggestedTitle);
+
+            // 2. Missing Name falls back to the file name.
+            var noName = Path.Combine(root, "Безымянная миссия.json");
+            File.WriteAllText(noName, Sample.Replace("\"Name\": \"Тестовая миссия\",", ""), Utf8NoBom);
+            var i2 = inspector.Inspect(noName);
+            report("Mission without Name falls back to file name", i2.Kind == ContentKind.Mission && i2.SuggestedTitle == "Безымянная миссия", i2.SuggestedTitle + " / " + i2.Reason);
+
+            // 3. UTF-8 with BOM must parse too.
+            var bom = Path.Combine(root, "bom.json");
+            File.WriteAllBytes(bom, new byte[] { 0xEF, 0xBB, 0xBF }.Concat(Utf8NoBom.GetBytes(Sample)).ToArray());
+            var i3 = inspector.Inspect(bom);
+            report("Mission JSON with UTF-8 BOM accepted", i3.Kind == ContentKind.Mission && i3.Missions.Count == 1 && i3.Missions[0].Title == "Тестовая миссия", i3.Kind + " / " + i3.Reason);
+
+            // 4. A renamed mission (wrong extension) is still recognized by its content.
+            var renamed = Path.Combine(root, "mission_download.txt");
+            File.WriteAllText(renamed, Sample, Utf8NoBom);
+            var i4 = inspector.Inspect(renamed);
+            report("Renamed mission file recognized by content", i4.Kind == ContentKind.Mission, i4.Kind + " / " + i4.Reason);
+
+            // 5. Ordinary JSON is not a mission and the reason is clear.
+            var modJson = Path.Combine(root, "mod.json");
+            File.WriteAllText(modJson, "{\"id\":\"some.mod\",\"version\":\"1.0.0\"}", Utf8NoBom);
+            var i5 = inspector.Inspect(modJson);
+            report("Ordinary JSON rejected as not a mission", i5.Kind == ContentKind.Unknown && i5.Reason.Contains("не миссия", StringComparison.OrdinalIgnoreCase), i5.Kind + " / " + i5.Reason);
+
+            // 6. Broken JSON gives a readable error instead of crashing.
+            var broken = Path.Combine(root, "broken.json");
+            File.WriteAllText(broken, "{ \"Map\": \"SummerSteppe\", \"Entries\": [ ", Utf8NoBom);
+            var i6 = inspector.Inspect(broken);
+            report("Broken mission JSON rejected gracefully", i6.Kind == ContentKind.Unknown && i6.Reason.Contains("JSON повреждён", StringComparison.OrdinalIgnoreCase), i6.Kind + " / " + i6.Reason);
+
+            // 7. Mission-looking JSON with an unrelated entry shape is rejected.
+            var fake = Path.Combine(root, "fake_mission.json");
+            File.WriteAllText(fake, "{\"Map\":\"SummerSteppe\",\"NextId\":5,\"Entries\":[{\"foo\":1,\"bar\":2}]}", Utf8NoBom);
+            var i7 = inspector.Inspect(fake);
+            report("JSON with Map/Entries but alien entries is rejected", i7.Kind == ContentKind.Unknown, i7.Kind + " / " + i7.Reason);
+
+            // 8. ZIP with a mission inside a folder.
+            var zipOne = Path.Combine(root, "mission_pack.zip");
+            WriteZip(zipOne, ("My Missions/op eagle.json", Sample), ("readme.txt", "hello"));
+            var i8 = inspector.Inspect(zipOne);
+            report("ZIP with mission JSON classified as mission", i8.Kind == ContentKind.Mission && i8.Missions.Count == 1 && i8.Missions[0].Title == "Тестовая миссия",
+                i8.Kind + " / " + i8.Reason);
+            report("ZIP mission remembers entry path", i8.Missions.FirstOrDefault()?.SourceEntry == "My Missions/op eagle.json", i8.Missions.FirstOrDefault()?.SourceEntry);
+
+            // 9. ZIP with two missions + a non-mission JSON.
+            var zipTwo = Path.Combine(root, "two_missions.zip");
+            WriteZip(zipTwo,
+                ("a.json", SampleNamed("Первая миссия")),
+                ("sub/b.json", SampleNamed("Вторая миссия")),
+                ("notes.json", "{\"hello\":\"world\"}"));
+            var i9 = inspector.Inspect(zipTwo);
+            report("ZIP with two missions recognized", i9.Kind == ContentKind.Mission && i9.Missions.Count == 2, i9.Kind + " / " + i9.Missions.Count + " / " + i9.Reason);
+            report("Non-mission JSON in mission ZIP skipped", i9.Missions.All(m => m.Title != "notes"), string.Join(",", i9.Missions.Select(m => m.Title)));
+
+            // 10. ZIP with only unrelated JSON is not a mission.
+            var zipJunk = Path.Combine(root, "junk_json.zip");
+            WriteZip(zipJunk, ("manifest.json", "{\"id\":\"x\"}"), ("data/config.json", "{\"a\":1}"));
+            var i10 = inspector.Inspect(zipJunk);
+            report("ZIP with unrelated JSON is not a mission", i10.Kind == ContentKind.Unknown, i10.Kind + " / " + i10.Reason);
+
+            // 11. Zip-slip entry is refused before anything is extracted.
+            var zipEvil = Path.Combine(root, "evil_mission.zip");
+            WriteZip(zipEvil, ("../evil.json", Sample));
+            var i11 = inspector.Inspect(zipEvil);
+            report("Mission ZIP with traversal path refused", i11.Kind == ContentKind.Unknown, i11.Kind + " / " + i11.Reason);
+
+            // 12. Install flow (AppServices.InstallArchive) works for a loose JSON without any 0.0.5 build.
+            var services = new AppServices(paths);
+            var installed = services.InstallArchive(loose, null, null);
+            report("Loose mission installed through InstallArchive", installed.Kind == ContentKind.Mission && installed.Title == "Тестовая миссия",
+                installed.Kind + " / " + installed.Title);
+            var expected = Path.Combine(missionsDir, "Тестовая миссия.json");
+            report("Mission copied to Documents\\DummyWar\\Missions under its title", File.Exists(expected), expected);
+            var list1 = services.Missions.All();
+            report("Installed mission listed", list1.Count == 1 && list1[0].Title == "Тестовая миссия", string.Join(";", list1.Select(m => m.Title)));
+            report("Installed mission keeps stats", list1.Count == 1 && list1[0].Soldiers == 1 && list1[0].Vehicles == 1 && list1[0].Objects == 1 && list1[0].Map == "SummerSteppe",
+                list1.FirstOrDefault()?.Summary);
+
+            // 13. Reinstall replaces in place (no duplicate) and keeps a backup of the old file.
+            var changed = Sample.Replace("Краткий брифинг.", "Обновлённый брифинг.");
+            var v2 = Path.Combine(root, "update.json");
+            File.WriteAllText(v2, changed, Utf8NoBom);
+            services.InstallArchive(v2, null, null);
+            var list2 = services.Missions.All();
+            report("Reinstall does not duplicate mission", list2.Count == 1, "count=" + list2.Count);
+            var backupsRoot = Path.Combine(paths.BackupsDir, "missions");
+            var backups = Directory.Exists(backupsRoot) ? Directory.GetFiles(backupsRoot, "*.json", SearchOption.AllDirectories) : Array.Empty<string>();
+            report("Replaced mission backed up", backups.Length >= 1, backupsRoot);
+            report("Reinstalled mission updated", list2.Count == 1 && list2[0].Briefing.StartsWith("Обновлённый", StringComparison.Ordinal), list2.FirstOrDefault()?.Briefing);
+
+            // 14. Install all missions from a ZIP.
+            services.InstallArchive(zipTwo, null, null);
+            var list3 = services.Missions.All();
+            report("ZIP missions installed", list3.Count == 3 && list3.Any(m => m.Title == "Первая миссия") && list3.Any(m => m.Title == "Вторая миссия"),
+                string.Join(";", list3.Select(m => m.Title)));
+            report("ZIP install does not copy non-mission JSON", !File.Exists(Path.Combine(missionsDir, "notes.json")), null);
+
+            // 15. Remove deletes only the mission file; a path outside the missions folder is refused.
+            var first = list3.First(m => m.Title == "Первая миссия");
+            services.RemoveMission(first);
+            report("RemoveMission deletes the file", !File.Exists(first.FilePath), first.FilePath);
+            report("Other missions stay after removal", services.Missions.All().Count == 2, "count=" + services.Missions.All().Count);
+            var outside = Path.Combine(root, "outside.json");
+            File.WriteAllText(outside, Sample, Utf8NoBom);
+            var refused = false;
+            try { services.RemoveMission(new MissionInfo { Title = "outside", FilePath = outside }); }
+            catch (InvalidOperationException) { refused = true; }
+            report("RemoveMission refuses file outside missions folder", refused && File.Exists(outside), null);
+            var traversalRefused = false;
+            try { services.RemoveMission(new MissionInfo { Title = "traversal", FilePath = Path.Combine(missionsDir, "..", "..", "outside.json") }); }
+            catch (InvalidOperationException) { traversalRefused = true; }
+            report("RemoveMission refuses .. traversal", traversalRefused && File.Exists(outside), null);
+
+            // 16. Unsafe title cannot escape the folder.
+            var tricky = Path.Combine(root, "tricky.json");
+            const string trickyTitle = "../..//evil:name?";
+            File.WriteAllText(tricky, SampleNamed(trickyTitle), Utf8NoBom);
+            var i16 = inspector.Inspect(tricky);
+            report("Tricky mission title still classified", i16.Kind == ContentKind.Mission, i16.Kind + " / " + i16.Reason);
+            services.InstallArchive(tricky, null, null);
+            var evilOutside = Path.Combine(root, "evil_name_.json");
+            report("Tricky title cannot write outside missions folder", !File.Exists(evilOutside) && services.Missions.All().Any(m => m.Title == trickyTitle),
+                string.Join(";", services.Missions.All().Select(m => m.FileName)) + " existsOutside=" + File.Exists(evilOutside));
+            var names = services.Missions.All().Select(m => m.FileName).ToList();
+            report("Installed mission file name is a plain file in missions dir", names.All(n => !n.Contains('/') && !n.Contains('\\') && !n.Contains(':')), string.Join(";", names));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+    }
+}

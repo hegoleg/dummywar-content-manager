@@ -77,6 +77,21 @@ public static class Program
         if (args.Length >= 1 && args[0] == "--smoke-dwmp")
             return DwmpSmoke.Run();
 
+        if (args.Length >= 2 && args[0] == "--mission-install")
+        {
+            try
+            {
+                var services = new AppServices();
+                Console.WriteLine("Missions dir: " + services.Missions.Directory);
+                var installed = services.InstallArchive(args[1], null, null, new Progress<string>(Console.WriteLine));
+                Console.WriteLine($"Installed: {installed.KindText} «{installed.Title}»");
+                foreach (var m in services.Missions.All())
+                    Console.WriteLine($"  «{m.Title}» | {m.Map} | {m.Soldiers}/{m.Vehicles}/{m.Objects} | {m.FilePath}");
+                return 0;
+            }
+            catch (Exception ex) { Console.Error.WriteLine("Mission install failed: " + ex); return 2; }
+        }
+
         Console.WriteLine("DummyWar Content Manager — self-test");
         Console.WriteLine("====================================");
 
@@ -92,6 +107,8 @@ public static class Program
         catch (Exception ex) { Report("UpdateInstallTests crashed", false, ex.ToString()); }
         try { ArchiveTests.Run(Report); }
         catch (Exception ex) { Report("ArchiveTests crashed", false, ex.ToString()); }
+        try { MissionTests.Run(Report); }
+        catch (Exception ex) { Report("MissionTests crashed", false, ex.ToString()); }
 
         if (args.Length >= 1 && args[0] == "--integration")
         {
@@ -141,6 +158,12 @@ public static class Program
                 Console.WriteLine($"Game: {inspection.GameVersion}");
                 Console.WriteLine($"Reason: {inspection.Reason}");
                 Console.WriteLine($"Entries: {inspection.Entries.Count}");
+                if (inspection.Missions.Count > 0)
+                {
+                    Console.WriteLine($"Missions: {inspection.Missions.Count}");
+                    foreach (var m in inspection.Missions)
+                        Console.WriteLine($"  «{m.Title}» map={m.Map} soldiers={m.Soldiers} vehicles={m.Vehicles} objects={m.Objects} entry={m.SourceEntry}");
+                }
                 if (inspection.Manifest != null)
                 {
                     Console.WriteLine($"Digest: {inspection.Manifest.Id}");
@@ -156,7 +179,8 @@ public static class Program
         {
             try
             {
-                var paths = new AppPaths(Path.Combine(Path.GetTempPath(), "dwcm-cli-" + Guid.NewGuid().ToString("N")));
+                var cliBase = Path.Combine(Path.GetTempPath(), "dwcm-cli-" + Guid.NewGuid().ToString("N"));
+                var paths = new AppPaths(cliBase, Path.Combine(cliBase, "missions"));
                 var services = new AppServices(paths);
                 var inspection = services.Inspector.Inspect(args[1]);
                 Console.WriteLine("Detected: " + inspection.KindText + " / " + inspection.SuggestedTitle + " / " + inspection.Reason);

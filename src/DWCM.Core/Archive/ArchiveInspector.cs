@@ -27,6 +27,24 @@ public sealed class ArchiveInspector
             return result;
         }
 
+        // A loose mission: the game's editor exports missions as plain .json files
+        // (Documents\DummyWar\Missions\*.json). Telegram/Discord attachments often keep
+        // that extension, but we also sniff the content in case it was renamed.
+        if (ext == ".json" || MissionFile.LooksLikeJsonFile(archivePath))
+        {
+            var mission = MissionFile.FromDisk(archivePath, out var missionError);
+            if (mission != null)
+            {
+                FillMission(result, new List<MissionInfo> { mission });
+            }
+            else
+            {
+                result.Kind = ContentKind.Unknown;
+                result.Reason = "Это JSON, но не миссия DummyWar: " + missionError;
+            }
+            return result;
+        }
+
         List<SafeZipEntry> entries;
         try { entries = SafeZip.ReadEntries(archivePath); }
         catch (Exception ex)
@@ -138,17 +156,64 @@ public sealed class ArchiveInspector
             return result;
         }
 
-        if (lower.Any(n => n.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+        // A ZIP with missions exported from the game's editor. Only JSON that really
+        // parses as a DummyWar mission is accepted; arbitrary JSON is not a mission.
+        var jsonEntries = entries.Where(e => e.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (jsonEntries.Count > 0)
         {
-            result.Kind = ContentKind.Mission;
-            result.SuggestedTitle = name;
-            result.Reason = "Похоже на файлы миссий DummyWar.";
+            var found = new List<MissionInfo>();
+            var failures = new List<string>();
+            foreach (var je in jsonEntries)
+            {
+                if (je.Length > MissionFile.MaxBytes) { failures.Add(je.Name + ": слишком большой"); continue; }
+                try
+                {
+                    var bytes = SafeZip.ReadBytes(archivePath, je.Name, MissionFile.MaxBytes);
+                    if (MissionFile.TryParse(bytes, Path.GetFileNameWithoutExtension(je.Name), out var mission, out var missionError) && mission != null)
+                    {
+                        found.Add(new MissionInfo
+                        {
+                            Title = mission.Title, Map = mission.Map, Briefing = mission.Briefing, Objective = mission.Objective,
+                            Weather = mission.Weather, Soldiers = mission.Soldiers, Vehicles = mission.Vehicles, Objects = mission.Objects,
+                            SourceEntry = je.Name, SizeBytes = bytes.Length
+                        });
+                    }
+                    else failures.Add(je.Name + ": " + missionError);
+                }
+                catch (Exception ex) { failures.Add(je.Name + ": " + ex.Message); }
+            }
+            if (found.Count > 0)
+            {
+                FillMission(result, found);
+                if (failures.Count > 0) result.Reason += " Пропущены не-миссии: " + string.Join("; ", failures.Take(3)) + ".";
+                return result;
+            }
+            result.Kind = ContentKind.Unknown;
+            result.Reason = "В архиве есть JSON, но это не миссии DummyWar: " + string.Join("; ", failures.Take(3));
             return result;
         }
 
         result.Kind = ContentKind.Unknown;
-        result.Reason = "В архиве нет .dwm, DLL или файлов игры.";
+        result.Reason = "В архиве нет .dwm, DLL, файлов игры или миссий.";
         return result;
+    }
+
+    private static void FillMission(ArchiveInspection result, List<MissionInfo> missions)
+    {
+        result.Kind = ContentKind.Mission;
+        result.Missions = missions;
+        result.ExtractedDwmPath = null;
+        var first = missions[0];
+        result.SuggestedVersion = "";
+        result.PackageId = "";
+        result.Author = "";
+        result.GameVersion = "0.0.6 / 0.0.5";
+        result.Reason = missions.Count == 1
+            ? $"{first.Summary}."
+            : $"Миссий в архиве: {missions.Count}. " + string.Join(" ", missions.Take(4).Select(m => $"«{m.Title}» — {m.Summary}."));
+        result.SuggestedTitle = missions.Count == 1
+            ? first.Title
+            : $"{first.Title} (+ ещё {missions.Count - 1})";
     }
 
     private static void FillModern(ArchiveInspection result, DwmValidationResult v, string archive, string? extracted)

@@ -110,6 +110,7 @@ public sealed class ArchiveInspection
     public string? ExtractedDwmPath { get; set; }
     public string? TempDir { get; set; }
     public DwmManifest? Manifest { get; set; }
+    public List<MissionInfo> Missions { get; set; } = new();
     public List<ArchiveEntryInfo> Entries { get; set; } = new();
     public bool IsInteresting => Kind != ContentKind.Unknown;
 
